@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Uzaktan Bağlantı</title>
+  <style>
+    :root { --bg: #0b0e13; --panel: #171c25; --line: #2b3442; --text: #e8edf4; --muted: #8d99ab; --accent: #4f8cff; --red: #ff4d5e; --green: #2fbf71; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px "Segoe UI", system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; }
+    .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .bar b { font-size: 15px; }
+    .bar button { font: inherit; color: inherit; background: #1f2632; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+    .bar button:hover { border-color: var(--accent); }
+    .bar label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+    #status { color: var(--muted); }
+    #status.ok { color: var(--green); }
+    #status.error { color: var(--red); }
+    .spacer { flex: 1; }
+    #screen { flex: 1; min-height: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <b id="title">Uzaktan bağlantı</b>
+    <span id="status">Bağlanıyor…</span>
+    <span class="spacer"></span>
+    <label><input type="checkbox" id="viewOnly"> Yalnızca izle</label>
+    <label><input type="checkbox" id="scale" checked> Ekrana sığdır</label>
+    <button id="cad">Ctrl+Alt+Del</button>
+    <button id="reconnect">Yeniden bağlan</button>
+    <button id="full">Tam ekran</button>
+  </div>
+  <div id="screen"></div>
+
+  <script type="module">
+    // noVNC (MPL-2.0) tarayıcıda VNC istemcisidir; PlayCafe sunucusu /vnc-ws üzerinden PC'deki VNC sunucusuna köprü kurar.
+    import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
+
+    const pc = new URLSearchParams(location.search).get('pc') || '';
+    const $ = (sel) => document.querySelector(sel);
+    $('#title').textContent = pc || 'PC seçilmedi';
+    document.title = pc + ' · Uzaktan Bağlantı';
+    let rfb = null;
+
+    function status(text, cls) {
+      const el = $('#status');
+      el.textContent = text;
+      el.className = cls || '';
+    }
+
+    function connect() {
+      if (rfb) { try { rfb.disconnect(); } catch (e) { /* zaten kapalı */ } }
+      $('#screen').innerHTML = '';
+      status('Bağlanıyor…');
+      const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/vnc-ws?pc=${encodeURIComponent(pc)}`;
+      rfb = new RFB($('#screen'), url);
+      rfb.scaleViewport = $('#scale').checked;
+      rfb.viewOnly = $('#viewOnly').checked;
+      rfb.addEventListener('connect', () => status('Bağlandı', 'ok'));
+      rfb.addEventListener('disconnect', (e) => status(e.detail.clean ? 'Bağlantı kapandı' : 'Bağlantı koptu ya da kurulamadı (PC kapalı olabilir, VNC sunucusu çalışmıyor olabilir)', 'error'));
+      rfb.addEventListener('credentialsrequired', () => {
+        const password = prompt(`${pc} VNC şifresi:`);
+        if (password !== null) rfb.sendCredentials({ password });
+      });
+      rfb.addEventListener('securityfailure', (e) => status('Güvenlik hatası: ' + (e.detail.reason || 'şifre yanlış'), 'error'));
+      rfb.addEventListener('desktopname', (e) => { document.title = `${pc} · ${e.detail.name}`; });
+    }
+
+    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };
+    $('#viewOnly').onchange = (e) => { if (rfb) rfb.viewOnly = e.target.checked; };
+    $('#cad').onclick = () => { if (rfb) rfb.sendCtrlAltDel(); };
+    $('#reconnect').onclick = connect;
+    $('#full').onclick = () => { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen(); };
+
+    if (pc) connect(); else status('Adres satırında ?pc=PC_ADI olmalı', 'error');
+  </script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>İstasyon Ekranı</title>
+  <style>
+    :root { --bg: #0b0e13; --text: #f1f4f8; --muted: #8d99ab; --green: #2fbf71; --orange: #ff8a3d; --red: #ff4d5e; --blue: #4f8cff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4vh 4vw; transition: background .3s; }
+    #logo { max-height: 22vh; max-width: 60vw; object-fit: contain; margin-bottom: 3vh; }
+    #name { font-size: 6vmin; font-weight: 700; letter-spacing: .05em; color: var(--muted); }
+    #timer { font-size: 26vmin; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; margin: 2vh 0; }
+    #label { font-size: 5vmin; font-weight: 600; }
+    #sub { font-size: 3.5vmin; color: var(--muted); margin-top: 2vh; }
+    #start { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center; font-size: 4vmin; cursor: pointer; }
+    body.running #timer { color: var(--green); }
+    body.warn { background: #3a2207; }
+    body.warn #timer, body.warn #label { color: var(--orange); }
+    body.expired { animation: flash 1s infinite; }
+    body.expired #timer, body.expired #label { color: #fff; }
+    body.closing #label { color: var(--blue); }
+    @keyframes flash { 0%, 100% { background: var(--red); } 50% { background: #6b0f18; } }
+  </style>
+</head>
+<body>
+  <img id="logo" alt="" hidden>
+  <div id="name"></div>
+  <div id="timer">--:--</div>
+  <div id="label">Bağlanıyor…</div>
+  <div id="sub"></div>
+  <div id="start">Sesli uyarıyı açmak için ekrana bir kez dokunun</div>
+  <script>
+    'use strict';
+    // Kullanım: /ekran.html?ad=PS-1  (istasyon adı)  veya  /ekran.html?id=<istasyon kimliği>
+    const params = new URLSearchParams(location.search);
+    const query = params.get('id') ? 'id=' + encodeURIComponent(params.get('id')) : 'ad=' + encodeURIComponent(params.get('ad') || '');
+    const $ = (sel) => document.querySelector(sel);
+    let audio = null;
+    let lastPhase = '';
+    let lastBeep = 0;
+
+    $('#start').onclick = () => {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      $('#start').remove();
+      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    };
+
+    function beep(times, freq) {
+      if (!audio) return;
+      for (let i = 0; i < times; i++) {
+        const o = audio.createOscillator(); const g = audio.createGain();
+        o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+        const t = audio.currentTime + i * 0.4;
+        g.gain.setValueAtTime(0.3, t); o.start(t); o.stop(t + 0.25);
+      }
+    }
+
+    function dur(ms) {
+      let t = Math.max(0, Math.floor(ms / 1000));
+      const h = Math.floor(t / 3600); t %= 3600;
+      const m = Math.floor(t / 60); const s = t % 60;
+      const pad = (x) => String(x).padStart(2, '0');
+      return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
+    async function tick() {
+      let data;
+      try {
+        const res = await fetch('/api/display?' + query);
+        data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+      } catch (e) {
+        document.body.className = '';
+        $('#label').textContent = e.message || 'Kasaya bağlanılamıyor';
+        return;
+      }
+      const st = data.station;
+      const s = st.session;
+      document.title = st.name + ' · ' + data.cafeName;
+      $('#name').textContent = st.name;
+      let phase; let timer; let label; let sub = '';
+      if (!s) { phase = 'idle'; timer = '--:--'; label = 'Boş'; sub = data.cafeName; }
+      else if (s.closing) { phase = 'closing'; timer = dur(s.elapsedMs); label = 'Hesabınız hazırlanıyor'; }
+      else if (s.expired) { phase = 'expired'; timer = '00:00'; label = 'SÜRENİZ DOLDU'; sub = 'Süre eklemek için lütfen kasaya başvurun'; }
+      else if (!s.running) { phase = 'paused'; timer = s.mode === 'fixed' ? dur(s.remainingMs) : dur(s.elapsedMs); label = 'Duraklatıldı'; }
+      else if (s.mode === 'fixed') {
+        const warn = s.remainingMs <= data.warnMinutes * 60000;
+        phase = warn ? 'warn' : 'running';
+        timer = dur(s.remainingMs);
+        label = warn ? `Sürenizin bitmesine ${Math.ceil(s.remainingMs / 60000)} dakika kaldı` : 'Kalan süre';
+        sub = warn ? 'Süre eklemek için kasaya başvurabilirsiniz' : '';
+      } else { phase = 'running'; timer = dur(s.elapsedMs); label = 'Oynanan süre'; }
+
+      document.body.className = phase;
+      // Logo yalnızca istasyon boşken görünür, süre ekranını küçültmez.
+      const logo = $('#logo');
+      const logoUrl = data.logo ? '/logo?v=' + encodeURIComponent(data.logo) : '';
+      logo.hidden = !(logoUrl && phase === 'idle');
+      if (logoUrl && logo.getAttribute('src') !== logoUrl) logo.src = logoUrl;
+      $('#timer').textContent = timer;
+      $('#label').textContent = label;
+      $('#sub').textContent = sub;
+
+      const now = Date.now();
+      if (phase !== lastPhase) {
+        if (phase === 'warn') beep(2, 660);
+        if (phase === 'expired') { beep(4, 880); lastBeep = now; }
+        lastPhase = phase;
+      } else if (phase === 'expired' && now - lastBeep > 30000) {
+        beep(3, 880); lastBeep = now; // Süre dolu kaldıkça 30 sn'de bir hatırlat.
+      }
+    }
+
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>

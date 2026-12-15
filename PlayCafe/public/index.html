@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PlayCafe</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" id="favicon" href="/favicon.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" id="logoMark">▶</span><img id="logoImg" class="logo-img" alt="" hidden><span id="cafeName">PlayCafe</span></div>
+    <nav id="nav">
+      <button data-view="stations" class="active">İstasyonlar</button>
+      <button data-view="pcs">Bilgisayarlar</button>
+      <button data-view="tabs">Adisyonlar <span id="tabCount" class="pill"></span></button>
+      <button data-view="quick">Hızlı Satış</button>
+      <button data-view="stock">Ürün ve Stok <span id="lowCount" class="pill warn-pill"></span></button>
+      <button data-view="dash">Dashboard</button>
+      <button data-view="report">Raporlar</button>
+      <button data-view="vault">Şifreler</button>
+      <button data-view="settings">Ayarlar</button>
+    </nav>
+    <div class="clock" id="clock"></div>
+    <span class="ver" id="appVer"></span>
+  </header>
+  <div id="verWarn" class="alarm" hidden></div>
+  <div id="alarm" class="alarm"></div>
+  <div id="pending" class="pending"></div>
+  <main id="view"></main>
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

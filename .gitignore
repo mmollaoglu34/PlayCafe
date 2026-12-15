@@ -1,0 +1,10 @@
+# Gerçek veri ve şifreli anahtarlar
+data/
+*.key
+*.log
+# Derlenen / üretilen dosyalar
+*.exe
+*.zip
+# PlayCafe ile ilgisiz
+_urun_ajani_test/
+.claude/

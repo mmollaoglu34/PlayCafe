@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.10-1';
+const APP_VER = '2026.12.17-3';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -3132,12 +3132,34 @@ setInterval(() => { $('#clock').textContent = new Date().toLocaleString('tr-TR',
 refresh();
 setInterval(refresh, 1000);
 
+// "2026.12.10-1" gibi sürümleri sayı sayı karşılaştırır.
+function compareVer(a, b) {
+  const x = String(a).match(/\d+/g) || []; const y = String(b).match(/\d+/g) || [];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const p = Number(x[i] || 0); const q = Number(y[i] || 0);
+    if (p !== q) return p < q ? -1 : 1;
+  }
+  return 0;
+}
+
 // Sürüm kontrolü: güncellemede PlayCafe.exe ile public klasöründen biri eski kalırsa uyarır.
 function checkVersion() {
   $('#appVer').textContent = 'Sürüm ' + APP_VER;
   const w = $('#verWarn');
   if (!state || state.ver === APP_VER) { w.hidden = true; return; }
   w.hidden = false;
+  if (state.ver && compareVer(state.ver, APP_VER) > 0) {
+    // Otomatik güncelleme yeni sürümü kurdu; bu sayfa hâlâ eski dosyalarla açık. Yenileyince yeni sürüm gelir.
+    if (w.dataset.newVer === state.ver) return;
+    w.dataset.newVer = state.ver;
+    w.textContent = `Yeni sürüm yüklendi (${state.ver}). Görmek için sayfayı yenileyin. `;
+    const b = document.createElement('button');
+    b.textContent = 'Şimdi yenile';
+    b.onclick = () => location.reload();
+    w.append(b);
+    return;
+  }
+  delete w.dataset.newVer;
   w.textContent = `Güncelleme eksik: ekran dosyaları ${APP_VER} sürümünde ama çalışan PlayCafe.exe ${state.ver ? state.ver + ' sürümünde' : 'eski sürümde'}. ` +
     'Durdur.bat çalıştırın, yeni PlayCafe.exe dosyasını public klasörünün yanındaki eskisinin üzerine kopyalayın, PlayCafe.exe ile yeniden açın.';
 }

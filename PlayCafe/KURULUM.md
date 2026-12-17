@@ -372,6 +372,7 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 - **Kâr-Zarar sekmesi:** ayın cirosu, satılan ürünlerin maliyeti ve girilen giderler karşılaştırılır. Net kâr/zarar, cironun giderleri yüzde kaç karşıladığı, başa baş için gereken günlük ciro ve son 12 ayın ciro-gider grafiği gösterilir. Ay devam ediyorsa bugüne kadarki günlük ortalamayla ay sonu tahmini de çıkar (henüz girilmemiş faturalar tahmine dahil değildir).
 - **Mal alımı:** ürün kartlarına maliyet girildiği için satılan ürünün maliyeti kârdan zaten düşülür. Bu yüzden "Mal alımı" türündeki ödemeler kâr hesabına ikinci kez yazılmaz; yalnızca **Nakit akışı** kutusunda (ciro − bu ay yapılan tüm ödemeler) görünür.
 - Ciro iş gününe göre (gün başlangıç saati), giderler ödeme tarihine göre aya yazılır.
+- **Dashboard > Genel bakış**ın en üstünde "Günlük hedef" kutusu: girilen giderlere göre o gün yapılması gereken ciro (başa baş), yapılan ciro ve fark **+ / −** olarak görünür. Birden fazla gün seçilirse toplamı ve gün gün tablosu da çıkar. O ay gider girilmemişse hedef hesaplanmaz.
 
 ## Dosyalar
 

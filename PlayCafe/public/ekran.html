@@ -65,12 +65,15 @@
       return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
     }
 
+    let firstVer = '';
     async function tick() {
       let data;
       try {
         const res = await fetch('/api/display?' + query);
         data = await res.json();
         if (!res.ok) throw new Error(data.error);
+        // Otomatik güncelleme yeni sürümü kurunca istasyon ekranı kendini yeniler.
+        if (data.ver) { if (!firstVer) firstVer = data.ver; else if (data.ver !== firstVer) { location.reload(); return; } }
       } catch (e) {
         document.body.className = '';
         $('#label').textContent = e.message || 'Kasaya bağlanılamıyor';

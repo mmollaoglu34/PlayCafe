@@ -364,7 +364,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.10-1";
+        const string AppVersion = "2026.12.17-1";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -446,6 +446,7 @@ namespace PlayCafe
             LogoFile = Path.Combine(dataDir, "logo.img");
             Load();
             VrInit(root);
+            UpdaterInit(root);
 
             int wanted = Db.Settings.Port > 0 ? Db.Settings.Port : 8080;
             HttpListener listener;
@@ -1478,6 +1479,20 @@ namespace PlayCafe
                     var vbody = ReadBody(ctx.Request);
                     object vresult = Vault.Api(path.Substring(11), vbody, ctx.Request.Headers["X-Vault-Token"]);
                     WriteJson(ctx.Response, 200, vresult ?? new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
+                if (path.StartsWith("/api/guncelleme/"))
+                {
+                    // Güncelleme anahtarı ve durumu yalnızca kasa bilgisayarının kendisinden, bu uygulamanın sayfasından.
+                    string uorigin = ctx.Request.Headers["Origin"];
+                    bool usame = string.IsNullOrEmpty(uorigin)
+                        || string.Equals(uorigin.TrimEnd('/'), ctx.Request.Url.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+                    if (!ctx.Request.IsLocal || !usame || ctx.Request.HttpMethod != "POST")
+                    {
+                        WriteJson(ctx.Response, 403, new Dictionary<string, object> { { "error", "Güncelleme ayarları yalnızca kasa bilgisayarından açılabilir." } });
+                        return;
+                    }
+                    WriteJson(ctx.Response, 200, UpdateApi(path.Substring(16), ReadBody(ctx.Request)));
                     return;
                 }
                 if (path.StartsWith("/api/"))

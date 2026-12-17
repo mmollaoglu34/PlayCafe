@@ -1,0 +1,80 @@
+# Yeni sürüm yayınlama.
+# main'e gelen her değişiklikte sürüm numarasına bakar (src/PlayCafe.cs AppVersion ve public/app.js APP_VER).
+# (PR'larda yalnızca derleme denenir, yayınlanmaz.)
+# Bu sürüm için henüz bir GitHub Release yoksa PlayCafe.exe'yi derler, PlayCafe-guncelleme.zip'i hazırlar ve yayınlar.
+# Kasa bilgisayarındaki PlayCafe en geç 10 dakika içinde bunu görür ve kendini günceller.
+# Yani yeni sürüm çıkarmak için: iki sürüm numarasını birlikte artırıp main'e göndermek yeterli.
+name: Sürüm yayınla
+
+on:
+  push:
+    branches: [main]
+    paths: ['PlayCafe/**', '.github/workflows/surum-yayinla.yml']
+  pull_request:
+    paths: ['PlayCafe/**', '.github/workflows/surum-yayinla.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: surum-yayinla
+  cancel-in-progress: false
+
+jobs:
+  yayinla:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sürüm numarasını oku
+        id: ver
+        shell: pwsh
+        run: |
+          $cs = Get-Content PlayCafe/src/PlayCafe.cs -Raw -Encoding UTF8
+          $js = Get-Content PlayCafe/public/app.js -Raw -Encoding UTF8
+          $a = [regex]::Match($cs, 'const string AppVersion = "([^"]+)"').Groups[1].Value
+          $b = [regex]::Match($js, "const APP_VER = '([^']+)'").Groups[1].Value
+          if (-not $a -or $a -ne $b) { Write-Error "Sürüm numaraları farklı: PlayCafe.cs '$a', app.js '$b'. İkisi birlikte artırılmalı."; exit 1 }
+          "version=$a" >> $env:GITHUB_OUTPUT
+          gh release view "v$a" *> $null
+          if ('${{ github.event_name }}' -eq 'pull_request') { "exists=false" >> $env:GITHUB_OUTPUT; Write-Host "PR: yalnızca derleme denenir."; exit 0 }
+          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT; Write-Host "v$a zaten yayınlanmış, atlanıyor." }
+          else { "exists=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      - name: Derle
+        if: steps.ver.outputs.exists == 'false'
+        shell: cmd
+        run: |
+          cd PlayCafe\src
+          call derle.bat < nul
+          if not exist ..\PlayCafe.exe exit /b 1
+
+      - name: Güncelleme paketini hazırla
+        if: steps.ver.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'paket'
+          New-Item -ItemType Directory $out | Out-Null
+          Copy-Item PlayCafe/PlayCafe.exe, PlayCafe/*.bat, PlayCafe/KURULUM.md $out
+          Copy-Item PlayCafe/public (Join-Path $out 'public') -Recurse
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath PlayCafe-guncelleme.zip
+          Get-Item PlayCafe-guncelleme.zip | Format-List Name, Length
+
+      - name: Yayınla
+        if: steps.ver.outputs.exists == 'false' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $notes = git log -1 --pretty=%B
+          gh release create "v$v" PlayCafe-guncelleme.zip --title "PlayCafe $v" --notes ($notes -join "`n") --target $env:GITHUB_SHA
+
+      - name: Paketi PR'da indirilebilir bırak
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayCafe-guncelleme
+          path: PlayCafe-guncelleme.zip

@@ -12,6 +12,7 @@ AlpStation oyun kafesinin kasa yazılımı. Sunucu: C# (.NET Framework, csc v4, 
 - Windows'ta `PlayCafe/src` içinde `derle.bat`; çıktı `PlayCafe/PlayCafe.exe` (git'te yok, derlenir).
 - Her sürümde `APP_VER` (`public/app.js`) ile `AppVersion` (`src/PlayCafe.cs`) birlikte artırılır.
 - Kullanıcıya `PlayCafe-Kurulum.zip` verilir (git'te yok). Güncellemede `data` klasörüne dokunulmaz.
+- Otomatik güncelleme (`src/Updater.cs`, `public/guncelleme.js`): `main`e gelen yeni sürüm numarasıyla GitHub Actions (`.github/workflows/surum-yayinla.yml`) Release yayınlar; kasa PC 10 dk'da bir kontrol edip kendini günceller. Zip'te `data/` asla olmaz, güncelleyici de yazmaz. Anahtar DPAPI ile `data/github.key`.
 - Test: `PlayCafe.exe /arkaplan /bagimsiz`. Gerçek kurulum ayrı kasa bilgisayarındadır. `/bagimsiz` başlatma, bekçi görevini o bilgisayara da kurar; testten sonra "PlayCafe Sunucu" görevini silin.
 
 ## iCafeCloud entegrasyonu (denenerek bulundu)

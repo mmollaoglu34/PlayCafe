@@ -331,6 +331,27 @@ Tüm veriler `data\db.json` dosyasındadır. Her kayıtta bir önceki hali `data
 
 Şifre kasası `data\vault.dat` dosyasındadır (önceki hali `vault.dat.bak`). Dosya ana parolayla şifrelidir; yedeği ana parola olmadan açılamaz. Ana parola unutulursa kayıtlar kurtarılamaz.
 
+## 8a. Otomatik güncelleme
+
+PlayCafe yeni sürümleri GitHub'dan kendisi alır. Kasa bilgisayarında bir şey kopyalamanız gerekmez.
+
+**Bir kez yapılacak ayar (kasa bilgisayarında):**
+1. GitHub'da **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token** açın.
+2. Ad: `PlayCafe kasa`. Süre: en uzun seçenek. **Repository access:** *Only select repositories* > `PlayCafe`.
+3. **Permissions > Repository permissions > Contents: Read-only** seçin (başka izin vermeyin) ve anahtarı oluşturun.
+4. Kasa bilgisayarında PlayCafe'yi açın, üst çubuğun sağındaki **Sürüm ...** yazısına tıklayın, anahtarı yapıştırıp **Anahtarı kaydet**'e basın.
+
+Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır; ekranda ve `db.json`'da görünmez. Yalnızca kasa bilgisayarının kendisinden girilebilir.
+
+**Nasıl çalışır:**
+- PlayCafe 10 dakikada bir yeni sürüm var mı diye bakar. Varsa indirir, `data\db.json`'un tarihli bir kopyasını `data\yedek\` klasörüne alır (son 30 tanesi tutulur), birkaç saniyeliğine kapanıp yeni `PlayCafe.exe` ve `public` dosyalarını yerine koyar ve yeniden açılır.
+- Açık olan kasa ekranlarında "Yeni sürüm yüklendi" uyarısı çıkar; **Şimdi yenile**'ye (ya da F5'e) basmak yeterli. PlayStation yanındaki süre ekranları kendiliğinden yenilenir.
+- `data` klasörüne (satışlar, ayarlar, şifreler) güncelleme hiçbir şekilde dokunmaz.
+- Yeni sürüm açılamazsa eski sürüm `onceki-surum` klasöründen geri yüklenir ve o sürüm bir daha kendiliğinden denenmez.
+- Otomatik güncellemeyi geçici olarak durdurmak için `data` klasörüne `guncelleme-kapali.txt` adında boş bir dosya koyun.
+
+**Yeni sürüm yayınlamak (geliştirici için):** `src/PlayCafe.cs` içindeki `AppVersion` ile `public/app.js` içindeki `APP_VER` birlikte artırılıp `main` dalına gönderilir. GitHub Actions ("Sürüm yayınla") programı derler ve `PlayCafe-guncelleme.zip` ile yeni bir sürüm yayınlar. Sürüm numarası değişmezse yeni sürüm çıkmaz.
+
 ## 9. Şifre kasası (Şifreler sekmesi)
 
 Önemli platform ve hesap bilgilerini (iCafe paneli, Ödeal portalı, Steam hesapları vb.) saklamak içindir.
@@ -368,3 +389,7 @@ Tüm veriler `data\db.json` dosyasındadır. Her kayıtta bir önceki hali `data
 | `public/index.html`, `app.js`, `style.css` | Kasa ekranı |
 | `public/ekran.html` | PlayStation yanındaki süre uyarı ekranı |
 | `data/db.json` | Veriler (otomatik oluşur) |
+| `src/Updater.cs`, `public/guncelleme.js` | Otomatik güncelleme |
+| `data/github.key` | Güncelleme anahtarı (Windows şifrelemesiyle, yalnızca bu bilgisayarda açılır) |
+| `data/yedek/` | Her güncellemeden önce alınan `db.json` yedekleri |
+| `onceki-surum/` | Son güncellemeden önceki program dosyaları (geri alma için) |

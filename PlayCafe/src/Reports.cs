@@ -65,6 +65,15 @@ namespace PlayCafe
 
             // Günlük seri: aralıktaki her gün (satış olmayan günler 0).
             var daily = new List<Dictionary<string, object>>();
+            // Giderlere göre günlük ciro hedefi (başa baş); ay başına bir kez hesaplanır.
+            var targets = new Dictionary<string, decimal?>();
+            Func<string, decimal?> targetOf = day =>
+            {
+                string m = day.Substring(0, 7);
+                decimal? v;
+                if (!targets.TryGetValue(m, out v)) { v = BreakevenDaily(m); targets[m] = v; }
+                return v;
+            };
             DateTime d0, d1;
             if (DateTime.TryParse(from, out d0) && DateTime.TryParse(to, out d1) && (d1 - d0).TotalDays <= 400)
             {
@@ -80,6 +89,7 @@ namespace PlayCafe
                         { "day", key }, { "total", l.Sum(s => s.Total) },
                         { "time", l.Sum(s => s.TimeCost) }, { "items", l.Sum(s => s.ItemsTotal) },
                         { "sessions", l.Count(s => s.Kind == "station") },
+                        { "target", targetOf(key) },
                     });
                 }
             }
@@ -196,6 +206,11 @@ namespace PlayCafe
                         { "freeMinutes", free.Sum(f => f.Minutes) },
                         { "staffCost", staff.Sum(m => -m.Qty * m.UnitCost) },
                         { "days", daily.Count },
+                        // Hedefi olan günlerin toplam hedefi ve o günlerin cirosu (gider girilmeyen aylar sayılmaz).
+                        { "target", daily.Where(x => x["target"] != null).Sum(x => (decimal)x["target"]) },
+                        { "targetRevenue", daily.Where(x => x["target"] != null).Sum(x => (decimal)x["total"]) },
+                        { "targetDays", daily.Count(x => x["target"] != null) },
+                        { "today", today },
                     } },
                 { "kinds", sales.GroupBy(s => s.Kind ?? "")
                     .Select(g => new Dictionary<string, object> { { "name", kinds.ContainsKey(g.Key) ? kinds[g.Key] : g.Key }, { "count", g.Count() }, { "total", g.Sum(s => s.Total) } })
@@ -351,6 +366,20 @@ namespace PlayCafe
             };
         }
 
+        // Başa baş günlük ciro: ayın işletme giderlerini (mal alımı hariç) karşılamak için günde gereken ciro.
+        // Ürün maliyeti oranı o ayın satışlarından alınır (ciro yoksa 0 sayılır). Gider girilmemişse null.
+        static decimal? BreakevenDaily(string month)
+        {
+            var t = MonthTotals(month);
+            var first = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            decimal revenue = (decimal)t["revenue"];
+            decimal variable = (decimal)t["itemsCost"] + (decimal)t["staffCost"] + (decimal)t["freeCost"];
+            decimal operating = (decimal)t["operating"];
+            decimal margin = revenue > 0 ? 1 - variable / revenue : 1;
+            if (operating <= 0 || margin <= 0) return null;
+            return Math.Round(operating / margin / DateTime.DaysInMonth(first.Year, first.Month), 2);
+        }
+
         static object ProfitLoss(string month)
         {
             month = MonthOrCurrent(month);
@@ -391,8 +420,7 @@ namespace PlayCafe
                 };
             }
             // Başa baş: girilen işletme giderlerini karşılamak için gereken günlük ciro (ürün maliyeti oranı da hesaba katılır).
-            decimal margin = revenue > 0 ? 1 - variable / revenue : 1;
-            decimal? breakevenDaily = margin > 0 && operating > 0 ? Math.Round(operating / margin / daysInMonth, 2) : (decimal?)null;
+            decimal? breakevenDaily = BreakevenDaily(month);
 
             var months = new List<Dictionary<string, object>>();
             for (int i = 11; i >= 0; i--)

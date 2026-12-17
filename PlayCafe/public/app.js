@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.17-4';
+const APP_VER = '2026.12.17-6';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -1811,6 +1811,41 @@ function openBillsTile(revenue) {
     <span>Açık hesaplar (şu an)</span><b>${fmt(o.total)}</b>
     <small class="muted">${parts.length ? parts.join(' · ') : 'açık hesap yok'}<br>ciro + açık: ${fmt(revenue + o.total)}</small></div>`;
 }
+// Giderlere göre günlük ciro hedefi (başa baş) ile yapılan cironun karşılaştırması: fark + / − yazılır.
+const plusMinus = (n) => (n >= 0 ? '+' : '−') + fmt(Math.abs(n)).replace('-', '');
+const diffColor = (n) => `color:var(--${n >= 0 ? 'green' : 'red'})`;
+function targetSection(r) {
+  const s = r.summary;
+  if (!s.targetDays) {
+    return `<div class="section"><h3>Günlük hedef</h3><div class="muted">Bu tarihler için gider girilmedi. Gelir-Gider sekmesine kira, fatura, maaş gibi giderleri girince burada günlük ne kadar ciro yapılması gerektiği ve yapılan ciro + / − olarak görünür.</div></div>`;
+  }
+  const days = r.daily.filter((x) => x.target != null);
+  const today = days.find((x) => x.day === s.today);
+  const one = days.length === 1 ? days[0] : null;
+  const head = one || today;
+  const headTitle = one ? (one.day === s.today ? 'Bugün' : new Date(one.day + 'T00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })) : 'Bugün';
+  const headLine = head ? `<div class="tiles">
+      <div class="tile"><span>${headTitle} yapılması gereken</span><b>${fmt(head.target)}</b><small class="muted">giderleri karşılamak için</small></div>
+      <div class="tile"><span>${headTitle} yapılan</span><b>${fmt(head.total)}</b></div>
+      <div class="tile"><span>Fark</span><b style="${diffColor(head.total - head.target)}">${plusMinus(head.total - head.target)}</b>
+        <small class="muted">${head.total >= head.target ? 'hedefin üstünde' : 'hedefin altında'}</small></div>
+    </div>` : '';
+  if (one) return `<div class="section"><h3>Günlük hedef (giderlere göre)</h3>${headLine}</div>`;
+  const diff = s.targetRevenue - s.target;
+  const rows = [...days].reverse().map((x) => `<tr><td>${new Date(x.day + 'T00:00').toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', weekday: 'short' })}</td>
+      <td class="num">${fmt(x.target)}</td><td class="num">${fmt(x.total)}</td><td class="num"><b style="${diffColor(x.total - x.target)}">${plusMinus(x.total - x.target)}</b></td></tr>`).join('');
+  return `<div class="section"><h3>Günlük hedef (giderlere göre)</h3>
+    ${headLine}
+    <div class="tiles">
+      <div class="tile"><span>${s.targetDays} günde yapılması gereken</span><b>${fmt(s.target)}</b></div>
+      <div class="tile"><span>${s.targetDays} günde yapılan</span><b>${fmt(s.targetRevenue)}</b></div>
+      <div class="tile"><span>Toplam fark</span><b style="${diffColor(diff)}">${plusMinus(diff)}</b><small class="muted">${days.filter((x) => x.total >= x.target).length} gün hedefin üstünde</small></div>
+    </div>
+    <details><summary class="muted">Gün gün hedef ve fark</summary><div class="table-wrap"><table>
+      <thead><tr><th>Gün</th><th class="num">Gereken</th><th class="num">Yapılan</th><th class="num">Fark</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></details></div>`;
+}
+
 async function loadDash() {
   const el = $('#view');
   let r;
@@ -1835,6 +1870,7 @@ async function loadDash() {
   let body = '';
   if (dashTab === 'overview') {
     body = `
+    ${targetSection(r)}
     <div class="tiles">
       <div class="tile"><span>Toplam ciro</span><b>${fmt(s.total)}</b><small class="muted">Kart ${fmt(s.card)} · Nakit ${fmt(s.cash)}</small></div>
       <div class="tile"><span>Süre geliri</span><b>${fmt(s.timeTotal)}</b></div>
@@ -1852,7 +1888,7 @@ async function loadDash() {
     </div>
     ${n > 1 ? `<div class="section"><h3>Günlük ciro</h3>${columnChart(r.daily, {
       label: (x) => x.day, value: (x) => x.total, fmtValue: fmtShort, tick: dayTick,
-      detail: (x) => `${new Date(x.day + 'T00:00').toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${fmt(x.total)} · ${x.sessions} oturum`,
+      detail: (x) => `${new Date(x.day + 'T00:00').toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${fmt(x.total)} · ${x.sessions} oturum${x.target != null ? ` · hedef ${fmt(x.target)} (${plusMinus(x.total - x.target)})` : ''}`,
     })}</div>` : ''}
     <div class="dash-grid donuts">
       <div class="section"><h3>Ödeme yöntemi</h3>${donut([

@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.10-1';
+const APP_VER = '2026.12.17-2';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -171,7 +171,7 @@ $('#nav').addEventListener('click', (e) => {
 
 function renderView() {
   // Kendi verisini yükleyen ekranlar, kasa durumu henüz gelmemiş olsa da açılabilir.
-  if (!state && !['report', 'dash', 'stock', 'pcs', 'settings', 'vault'].includes(view)) return;
+  if (!state && !['report', 'dash', 'finance', 'stock', 'pcs', 'settings', 'vault'].includes(view)) return;
   const el = $('#view');
   if (view === 'vault') { loadVault(); return; }
   if (view === 'stations') el.innerHTML = stationsView();
@@ -190,6 +190,7 @@ function renderView() {
   }
   else if (view === 'report') loadReport();
   else if (view === 'dash') loadDash();
+  else if (view === 'finance') loadFinance();
   else if (view === 'stock') loadStock();
   else if (view === 'pcs') loadPcs();
   else if (view === 'settings') loadSettings();
@@ -1955,6 +1956,187 @@ async function loadDash() {
     ${body}`;
   bindRangeBar(loadDash);
   el.querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { dashTab = b.dataset.dtab; loadDash(); }; });
+}
+
+// ---------- Gelir-Gider (kâr-zarar) ----------
+// Giderler aya göre girilir; kâr-zarar = ciro − satılan ürün maliyeti − ikram/personel tüketimi − işletme giderleri.
+// "Mal alımı" kâra gider olarak yazılmaz (ürün maliyeti satışta düşülüyor), yalnızca kasadan çıkan para olarak görünür.
+
+const finState = { tab: 'pnl', month: '', list: null, pnl: null };
+const EXPENSE_METHODS = [{ value: 'transfer', label: 'Havale / EFT' }, { value: 'cash', label: 'Nakit' }, { value: 'card', label: 'Kredi kartı' }];
+const expMethodText = (m) => (EXPENSE_METHODS.find((x) => x.value === m) || EXPENSE_METHODS[0]).label;
+const monthName = (m) => new Date(m + '-01T00:00').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+const shiftMonth = (m, n) => { const d = new Date(m + '-01T00:00'); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const signed = (n) => `<span style="color:var(--${n >= 0 ? 'green' : 'red'})">${fmt(n)}</span>`;
+
+async function loadFinance() {
+  const el = $('#view');
+  try {
+    const q = finState.month ? `?month=${finState.month}` : '';
+    const [list, pnl] = await Promise.all([api('expenses' + q), api('pnl' + q)]);
+    finState.list = list; finState.pnl = pnl; finState.month = pnl.month;
+  } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (view === 'finance') renderFinance();
+}
+
+function renderFinance() {
+  const el = $('#view');
+  const { list, pnl } = finState;
+  const m = pnl.month;
+  const body = finState.tab === 'pnl' ? pnlView(pnl) : expensesView(list);
+  el.innerHTML = `
+    <div class="row"><h2>Gelir-Gider</h2><span class="muted">${monthName(m)}</span></div>
+    <div class="row">
+      <button data-fmonth="-1">‹ Önceki ay</button>
+      <input type="month" id="finMonth" value="${m}" style="width:auto">
+      <button data-fmonth="1">Sonraki ay ›</button>
+      <span style="flex:1"></span>
+      <button class="primary" id="addExpense">+ Gider ekle</button>
+    </div>
+    ${subTabs('ftab', [['pnl', 'Kâr-Zarar'], ['expenses', `Giderler (${list.expenses.length})`]], finState.tab)}
+    ${body}`;
+  el.querySelectorAll('[data-ftab]').forEach((b) => { b.onclick = () => { finState.tab = b.dataset.ftab; renderFinance(); }; });
+  el.querySelectorAll('[data-fmonth]').forEach((b) => { b.onclick = () => { finState.month = shiftMonth(m, Number(b.dataset.fmonth)); loadFinance(); }; });
+  $('#finMonth').onchange = (e) => { if (e.target.value) { finState.month = e.target.value; loadFinance(); } };
+  $('#addExpense').onclick = () => openExpense(null);
+  el.querySelectorAll('[data-exp-edit]').forEach((b) => { b.onclick = () => openExpense(list.expenses.find((x) => x.Id === b.dataset.expEdit)); });
+  el.querySelectorAll('[data-exp-del]').forEach((b) => {
+    b.onclick = async () => {
+      const x = list.expenses.find((e) => e.Id === b.dataset.expDel);
+      if (!x || !(await ask(`${x.Category} (${fmt(x.Amount)}) gideri silinsin mi?`, { ok: 'Sil' }))) return;
+      try { await api('expenses/delete', { id: x.Id }); toast('Gider silindi'); loadFinance(); } catch (e) { toast(e.message, true); }
+    };
+  });
+  const copy = $('#copyRecurring');
+  if (copy) copy.onclick = async () => {
+    try { const r = await api('expenses/copy-recurring', { month: m }); toast(`${r.added} sabit gider eklendi`); loadFinance(); } catch (e) { toast(e.message, true); }
+  };
+}
+
+function pnlView(p) {
+  const c = p.current;
+  const verdict = c.costs === 0 && c.revenue === 0 ? '<div class="muted">Bu ay için satış ya da gider yok.</div>'
+    : `<div class="hero-line"><b style="color:var(--${c.net >= 0 ? 'green' : 'red'})">${c.net >= 0 ? 'Kâr' : 'Zarar'}: ${fmt(Math.abs(c.net))}</b>
+       <span class="muted">${c.coverage != null ? `Ciro, giderlerin %${String(c.coverage).replace('.', ',')}'${c.coverage >= 100 ? 'ini karşılıyor' : 'ini karşılıyor, kalan kısım açık veriyor'}` : 'Bu ay gider girilmedi'}</span></div>`;
+  const rows = [
+    ['Ciro', c.revenue, `Süre ${fmt(c.timeTotal)} · Ürün ${fmt(c.itemsTotal)} · Kart ${fmt(c.card)} · Nakit ${fmt(c.cash)}`],
+    ['Satılan ürünlerin maliyeti', -c.itemsCost, 'Ürün kartlarındaki maliyet fiyatından'],
+    ...(c.staffCost ? [['Personel tüketimi (maliyet)', -c.staffCost, '']] : []),
+    ...(c.freeCost ? [['Ücretsiz oturumlarda verilen ürün (maliyet)', -c.freeCost, '']] : []),
+    ...c.byCategory.filter((x) => !x.goods).map((x) => [x.name, -x.total, `${x.count} ödeme`]),
+  ];
+  const table = `<div class="section table-wrap"><table>
+    <thead><tr><th>Kalem</th><th class="num">Tutar</th><th>Açıklama</th></tr></thead>
+    <tbody>${rows.map(([n, v, d]) => `<tr><td>${esc(n)}</td><td class="num">${signed(v)}</td><td class="muted">${esc(d)}</td></tr>`).join('')}
+      <tr><td><b>${c.net >= 0 ? 'Net kâr' : 'Net zarar'}</b></td><td class="num"><b>${signed(c.net)}</b></td><td></td></tr></tbody></table>
+    ${c.goods ? `<p class="muted small">${esc(p.goodsCategory)} (${fmt(c.goods)}) kâr hesabına ayrıca yazılmadı: satılan ürünün maliyeti zaten yukarıda düşülüyor. Kasadan çıkan parayı "Nakit akışı"nda görebilirsiniz.</p>` : ''}</div>`;
+  const f = p.forecast;
+  const fore = f ? `<div class="section"><h3>Ay sonu tahmini</h3>
+      <div class="hero-line"><b style="color:var(--${f.net >= 0 ? 'green' : 'red'})">${f.net >= 0 ? 'Tahmini kâr' : 'Tahmini zarar'}: ${fmt(Math.abs(f.net))}</b>
+      <span class="muted">${p.elapsedDays}/${p.daysInMonth} gün geçti · günlük ortalama ciro ${fmt(f.dailyAvg)} · tahmini ay cirosu ${fmt(f.revenue)}</span></div>
+      <p class="muted small">Bugüne kadarki günlük ortalama ile hesaplanır. Henüz girilmemiş faturalar (kira, elektrik…) tahmine dahil değildir.</p></div>` : '';
+  const be = p.breakevenDaily != null ? `<div class="tile"><span>Başa baş için günlük ciro</span><b>${fmt(p.breakevenDaily)}</b>
+      <small class="muted">${f ? `şu an günlük ${fmt(f.dailyAvg)}` : `bu ay günlük ${fmt(c.revenue / p.daysInMonth)}`}</small></div>` : '';
+  const n = p.daily.length;
+  const maxM = Math.max(1, ...p.months.flatMap((x) => [x.revenue, x.costs]));
+  const monthsChart = `<div class="fin-months">${p.months.map((x) => `
+      <div class="fin-month" title="${esc(monthName(x.month))}: ciro ${fmt(x.revenue)} · gider ${fmt(x.costs)} · ${x.net >= 0 ? 'kâr' : 'zarar'} ${fmt(Math.abs(x.net))}">
+        <div class="fin-bars"><span class="fin-rev" style="height:${(x.revenue / maxM) * 100}%"></span><span class="fin-cost" style="height:${(x.costs / maxM) * 100}%"></span></div>
+        <div class="fin-net" style="color:var(--${x.net >= 0 ? 'green' : 'red'})">${x.revenue || x.costs ? fmtShort(x.net) : ''}</div>
+        <div class="muted small">${new Date(x.month + '-01T00:00').toLocaleDateString('tr-TR', { month: 'short' })}</div></div>`).join('')}</div>
+    <div class="legend inline"><span class="legend-row"><span class="swatch" style="background:${PALETTE[0]}"></span>Ciro</span><span class="legend-row"><span class="swatch" style="background:${PALETTE[1]}"></span>Gider (ürün maliyeti dahil)</span></div>`;
+  return `
+    <div class="section"><h3>${esc(monthName(p.month))} sonucu</h3>${verdict}</div>
+    <div class="tiles">
+      <div class="tile"><span>Ciro</span><b>${fmt(c.revenue)}</b><small class="muted">${c.salesDays} satış günü</small></div>
+      <div class="tile"><span>Toplam gider</span><b>${fmt(c.costs)}</b><small class="muted">işletme ${fmt(c.operating)} · ürün maliyeti ${fmt(c.itemsCost + c.staffCost + c.freeCost)}</small></div>
+      <div class="tile"><span>${c.net >= 0 ? 'Net kâr' : 'Net zarar'}</span><b style="color:var(--${c.net >= 0 ? 'green' : 'red'})">${fmt(Math.abs(c.net))}</b><small class="muted">${c.revenue ? `ciroya oranı %${Math.round((Math.abs(c.net) / c.revenue) * 100)}` : ''}</small></div>
+      <div class="tile"><span>Nakit akışı</span><b style="color:var(--${c.cashFlow >= 0 ? 'green' : 'red'})">${fmt(c.cashFlow)}</b><small class="muted">ciro − bu ay yapılan tüm ödemeler</small></div>
+      ${be}
+    </div>
+    ${fore}
+    ${table}
+    <div class="dash-grid donuts">
+      <div class="section"><h3>Giderlerin dağılımı</h3>${donut([
+        ...c.byCategory.filter((x) => !x.goods).map((x, i) => ({ label: x.name, value: x.total, color: PALETTE[(i + 2) % PALETTE.length] })),
+        { label: 'Ürün maliyeti', value: c.itemsCost + c.staffCost + c.freeCost, color: PALETTE[1] }], { title: 'Giderlerin dağılımı', empty: 'Bu ay gider yok.' })}</div>
+      <div class="section"><h3>Ciro ve gider</h3>${donut([
+        { label: c.net >= 0 ? 'Gider' : 'Ciroyla karşılanan gider', value: Math.min(c.costs, c.revenue), color: PALETTE[1] },
+        { label: c.net >= 0 ? 'Kâr' : 'Karşılanmayan gider (zarar)', value: Math.abs(c.net), color: c.net >= 0 ? PALETTE[2] : PALETTE[7] }],
+        { title: 'Ciro ve gider', center: c.coverage != null ? `%${Math.round(c.coverage)}` : '–', centerLabel: 'karşılama' })}</div>
+    </div>
+    <div class="section"><h3>Günlük ciro</h3>${columnChart(p.daily, {
+      label: (x) => x.day, value: (x) => x.total, fmtValue: fmtShort,
+      tick: (x, i) => (i % 5 === 0 || i === n - 1 ? String(i + 1) : ''),
+      detail: (x) => `${new Date(x.day + 'T00:00').toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })} · ciro ${fmt(x.total)}${x.expenses ? ` · ödeme ${fmt(x.expenses)}` : ''}`,
+    })}</div>
+    <div class="section"><h3>Son 12 ay</h3>${monthsChart}</div>`;
+}
+
+function expensesView(l) {
+  const rows = l.expenses.map((x) => `<tr>
+      <td>${new Date(x.Day + 'T00:00').toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })}</td>
+      <td>${esc(x.Category)}${x.Recurring ? ' <span class="pill" title="Her ay tekrarlanan sabit gider">sabit</span>' : ''}</td>
+      <td>${esc(x.Note || '')}</td><td>${expMethodText(x.Method)}</td><td class="num">${fmt(x.Amount)}</td>
+      <td class="num"><button data-exp-edit="${x.Id}">Düzelt</button> <button class="danger" data-exp-del="${x.Id}">Sil</button></td></tr>`).join('');
+  const groups = groupSum(l.expenses, (x) => x.Category, (x) => x.Amount).sort((a, b) => b.value - a.value);
+  return `
+    ${l.recurringMissing ? `<div class="notice row"><span>Geçen ayın ${l.recurringMissing} sabit gideri (kira, internet…) bu aya henüz eklenmedi.</span><button class="primary" id="copyRecurring">Sabit giderleri bu aya ekle</button></div>` : ''}
+    <div class="tiles">
+      <div class="tile"><span>Bu ay ödenen</span><b>${fmt(l.total)}</b><small class="muted">${l.expenses.length} ödeme</small></div>
+      ${groups.slice(0, 5).map((g) => `<div class="tile"><span>${esc(g.name)}</span><b>${fmt(g.value)}</b></div>`).join('')}
+    </div>
+    <div class="section table-wrap"><table>
+      <thead><tr><th>Tarih</th><th>Gider türü</th><th>Açıklama</th><th>Ödeme</th><th class="num">Tutar</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="muted">Bu ay gider girilmedi. Sağ üstteki "+ Gider ekle" ile kira, fatura, maaş gibi ödemeleri girin.</td></tr>'}</tbody></table></div>`;
+}
+
+function openExpense(x) {
+  const cats = finState.list.categories;
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  // Başka bir ay açıksa yeni gider o ayın ilk gününe (bu aysa bugüne) yazılır.
+  const defDay = todayStr.startsWith(finState.month) ? todayStr : finState.month + '-01';
+  const f = x ? { id: x.Id, day: x.Day, category: x.Category, note: x.Note || '', amount: x.Amount, method: x.Method || 'transfer', recurring: x.Recurring }
+    : { id: '', day: defDay, category: '', note: '', amount: '', method: 'transfer', recurring: false };
+  openModal({
+    title: x ? 'Gideri düzelt' : 'Gider ekle',
+    render: () => `
+      <div class="field"><span>Gider türü</span>${chips('ecat', cats.map((c) => ({ value: c, label: esc(c) })), f.category)}
+        <input name="ecategory" value="${esc(f.category)}" placeholder="Listede yoksa yazın" style="max-width:260px;margin-top:6px"></div>
+      ${f.category.toLowerCase() === finState.list.goodsCategory.toLowerCase() ? `<div class="notice">Mal alımı kâr hesabında gider sayılmaz; satılan ürünün maliyeti satışta zaten düşülüyor. Yalnızca nakit akışında görünür.</div>` : ''}
+      <div class="form-grid">
+        <div class="field"><span>Tutar (TL)</span><input name="eamount" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(f.amount)}"></div>
+        <div class="field"><span>Ödeme tarihi</span><input name="eday" type="date" value="${esc(f.day)}"></div>
+      </div>
+      <div class="field"><span>Açıklama (isteğe bağlı)</span><input name="enote" value="${esc(f.note)}" placeholder="ör. Aralık kirası, Ahmet maaş"></div>
+      <div class="field"><span>Ödeme şekli</span>${chips('emethod', EXPENSE_METHODS, f.method)}</div>
+      <label class="row"><input type="checkbox" name="erecurring" ${f.recurring ? 'checked' : ''}> Her ay tekrarlanan sabit gider (kira, internet, maaş…)</label>
+      <div class="footer"><button data-close>Vazgeç</button><button class="primary" id="go">Kaydet</button></div>`,
+    bind: (box) => {
+      const read = () => {
+        f.category = box.querySelector('[name=ecategory]').value.trim();
+        f.amount = box.querySelector('[name=eamount]').value;
+        f.day = box.querySelector('[name=eday]').value;
+        f.note = box.querySelector('[name=enote]').value;
+        f.recurring = box.querySelector('[name=erecurring]').checked;
+      };
+      bindChips(box, 'ecat', (v) => { read(); f.category = v; box.querySelector('[name=ecategory]').value = v; renderModal(); });
+      bindChips(box, 'emethod', (v) => { f.method = v; });
+      box.querySelector('[name=ecategory]').oninput = (e) => box.querySelectorAll('[data-chips=ecat] button').forEach((b) => b.classList.toggle('on', b.dataset.value === e.target.value.trim()));
+      if (!x) setTimeout(() => { const a = box.querySelector(f.category ? '[name=eamount]' : '[name=ecategory]'); if (a) a.focus(); }, 0);
+      box.querySelector('#go').onclick = async () => {
+        read();
+        try {
+          await api('expenses/save', { id: f.id, day: f.day, category: f.category, note: f.note, amount: f.amount, method: f.method, recurring: f.recurring });
+          toast(x ? 'Gider düzeltildi' : 'Gider eklendi');
+          closeModal();
+          if (f.day && !f.day.startsWith(finState.month)) finState.month = f.day.slice(0, 7);
+          loadFinance();
+        } catch (e) { toast(e.message, true); }
+      };
+    },
+  });
 }
 
 // Sütun grafiğinde üzerine gelince değer kutusu.

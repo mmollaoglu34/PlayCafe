@@ -1,6 +1,7 @@
 // PlayCafe analiz (dashboard) hesapları: seçilen tarih aralığında ciro, ürün, istasyon, oturum ve saat dağılımları.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace PlayCafe
@@ -207,6 +208,207 @@ namespace PlayCafe
                 { "longest", longest },
                 { "hours", Enumerable.Range(0, 24).Select(h => new Dictionary<string, object> { { "hour", h }, { "sessions", hours[h] }, { "revenue", hourRevenue[h] } }).ToList() },
                 { "weekdays", Enumerable.Range(0, 7).Select(w => new Dictionary<string, object> { { "name", dayNames[w] }, { "revenue", weekRevenue[w] }, { "sessions", weekSessions[w] } }).ToList() },
+            };
+        }
+
+        // ---------- Gelir-gider (kâr-zarar) ----------
+
+        // "Mal alımı" kategorisi kâr hesabında gider sayılmaz: satılan ürünün maliyeti satışta zaten düşülüyor.
+        // Bu kalem yalnızca nakit akışında (kasadan çıkan para) görünür.
+        public const string GoodsCategory = "Mal alımı";
+
+        static string MonthOrCurrent(string month)
+        {
+            DateTime m;
+            if (!string.IsNullOrEmpty(month) && DateTime.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out m))
+                return m.ToString("yyyy-MM");
+            return BusinessToday().Substring(0, 7);
+        }
+
+        static bool IsGoods(Expense e)
+        {
+            return string.Equals((e.Category ?? "").Trim(), GoodsCategory, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static object ExpenseList(string month)
+        {
+            month = MonthOrCurrent(month);
+            var list = Db.Expenses.Where(e => (e.Day ?? "").StartsWith(month))
+                .OrderByDescending(e => e.Day).ThenByDescending(e => e.CreatedAt).ToList();
+            var prev = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture).AddMonths(-1).ToString("yyyy-MM");
+            // Bu aya henüz eklenmemiş, geçen ayın sabit giderleri ("Sabit giderleri bu aya ekle" düğmesi için).
+            int recurringMissing = Db.Expenses.Count(e => e.Recurring && (e.Day ?? "").StartsWith(prev)
+                && !list.Any(x => SameExpense(x, e)));
+            var categories = DefaultExpenseCategories().Concat(Db.Expenses.Select(e => e.Category))
+                .Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return new Dictionary<string, object>
+            {
+                { "month", month }, { "expenses", list }, { "total", list.Sum(e => e.Amount) },
+                { "recurringMissing", recurringMissing }, { "categories", categories }, { "goodsCategory", GoodsCategory },
+            };
+        }
+
+        static List<string> DefaultExpenseCategories()
+        {
+            return new List<string> { "Kira", "Elektrik", "Su", "Doğalgaz", "İnternet", "Personel maaşı", "SGK ve vergi", "Muhasebe",
+                "Lisans ve abonelik", "Bakım ve onarım", "Temizlik", "Reklam", "Demirbaş", GoodsCategory, "Diğer" };
+        }
+
+        static bool SameExpense(Expense a, Expense b)
+        {
+            return string.Equals((a.Category ?? "").Trim(), (b.Category ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+                && string.Equals((a.Note ?? "").Trim(), (b.Note ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void SaveExpense(Dictionary<string, object> b)
+        {
+            string day = S(b, "day");
+            DateTime d;
+            if (day == null || !DateTime.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+                throw new UserError("Ödeme tarihini girin.");
+            string category = (S(b, "category") ?? "").Trim();
+            if (category == "") throw new UserError("Gider türünü seçin ya da yazın.");
+            decimal amount = Math.Round(D(b, "amount", 0), 2);
+            if (amount <= 0) throw new UserError("Tutar 0'dan büyük olmalı.");
+            string method = S(b, "method");
+            if (method != "cash" && method != "card" && method != "transfer") method = "transfer";
+            string id = S(b, "id");
+            Expense e;
+            if (string.IsNullOrEmpty(id))
+            {
+                e = new Expense { Id = NewId(), CreatedAt = Now() };
+                Db.Expenses.Add(e);
+            }
+            else
+            {
+                e = Db.Expenses.FirstOrDefault(x => x.Id == id);
+                if (e == null) throw new UserError("Gider bulunamadı.");
+            }
+            e.Day = d.ToString("yyyy-MM-dd");
+            e.Category = category;
+            e.Note = (S(b, "note") ?? "").Trim();
+            e.Amount = amount;
+            e.Method = method;
+            e.Recurring = S(b, "recurring") == "True";
+            Log(string.Format("Gider {0}: {1} {2} {3:0.00} TL", string.IsNullOrEmpty(id) ? "eklendi" : "düzeltildi", e.Day, e.Category, e.Amount));
+        }
+
+        // Geçen ayın sabit giderleri bu aya, aynı gün numarasıyla (ay kısaysa son gün) kopyalanır. Zaten girilmiş olanlar atlanır.
+        static object CopyRecurring(string month)
+        {
+            month = MonthOrCurrent(month);
+            var first = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string prev = first.AddMonths(-1).ToString("yyyy-MM");
+            var existing = Db.Expenses.Where(e => (e.Day ?? "").StartsWith(month)).ToList();
+            int added = 0;
+            foreach (var e in Db.Expenses.Where(x => x.Recurring && (x.Day ?? "").StartsWith(prev)).ToList())
+            {
+                if (existing.Any(x => SameExpense(x, e))) continue;
+                DateTime od;
+                int dayNo = DateTime.TryParseExact(e.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out od) ? od.Day : 1;
+                var copy = new Expense
+                {
+                    Id = NewId(), CreatedAt = Now(), Category = e.Category, Note = e.Note, Amount = e.Amount, Method = e.Method, Recurring = true,
+                    Day = first.AddDays(Math.Min(dayNo, DateTime.DaysInMonth(first.Year, first.Month)) - 1).ToString("yyyy-MM-dd"),
+                };
+                Db.Expenses.Add(copy);
+                existing.Add(copy);
+                added++;
+            }
+            if (added > 0) { Log(string.Format("{0} sabit gider {1} ayına eklendi", added, month)); Save(); }
+            return new Dictionary<string, object> { { "added", added } };
+        }
+
+        // Bir ayın gelir-gider özeti. Satışlar iş gününe göre (gün başlangıç saati), giderler ödeme gününe göre aya yazılır.
+        static Dictionary<string, object> MonthTotals(string month)
+        {
+            var first = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string from = month + "-01", to = first.AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd");
+            Func<long, bool> inRange = at => { string d = DayOf(at); return string.CompareOrdinal(d, from) >= 0 && string.CompareOrdinal(d, to) <= 0; };
+            var sales = Db.Sales.Where(s => inRange(s.At)).ToList();
+            var expenses = Db.Expenses.Where(e => (e.Day ?? "").StartsWith(month)).ToList();
+            decimal revenue = sales.Sum(s => s.Total);
+            decimal itemsCost = sales.Sum(s => s.ItemsCost);
+            decimal staffCost = Db.StockMoves.Where(m => m.Kind == "staff" && inRange(m.At)).Sum(m => -m.Qty * m.UnitCost);
+            decimal freeCost = Db.FreeSessions.Where(f => inRange(f.At)).Sum(f => f.ItemsCost);
+            decimal operating = expenses.Where(e => !IsGoods(e)).Sum(e => e.Amount);
+            decimal goods = expenses.Where(IsGoods).Sum(e => e.Amount);
+            decimal costs = itemsCost + staffCost + freeCost + operating;
+            return new Dictionary<string, object>
+            {
+                { "month", month }, { "from", from }, { "to", to },
+                { "revenue", revenue }, { "cash", sales.Sum(s => CashOf(s)) }, { "card", sales.Sum(s => CardOf(s)) },
+                { "timeTotal", sales.Sum(s => s.TimeCost) }, { "itemsTotal", sales.Sum(s => s.ItemsTotal) },
+                { "itemsCost", itemsCost }, { "staffCost", staffCost }, { "freeCost", freeCost },
+                { "operating", operating }, { "goods", goods }, { "expensesTotal", operating + goods },
+                { "costs", costs }, { "net", revenue - costs }, { "cashFlow", revenue - operating - goods },
+                { "coverage", costs > 0 ? Math.Round(revenue / costs * 100, 1) : (decimal?)null },
+                { "byCategory", expenses.GroupBy(e => (e.Category ?? "").Trim())
+                    .Select(g => new Dictionary<string, object> { { "name", g.Key }, { "total", g.Sum(e => e.Amount) }, { "count", g.Count() }, { "goods", IsGoods(g.First()) } })
+                    .OrderByDescending(x => (decimal)x["total"]).ToList() },
+                { "salesDays", sales.Select(s => DayOf(s.At)).Distinct().Count() },
+                { "expenseCount", expenses.Count },
+            };
+        }
+
+        static object ProfitLoss(string month)
+        {
+            month = MonthOrCurrent(month);
+            var cur = MonthTotals(month);
+            var first = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            int daysInMonth = DateTime.DaysInMonth(first.Year, first.Month);
+            string today = BusinessToday();
+            bool isCurrent = today.StartsWith(month);
+            int elapsed = isCurrent ? int.Parse(today.Substring(8, 2)) : daysInMonth;
+
+            // Günlük ciro ve gider (grafik için).
+            var daily = new List<Dictionary<string, object>>();
+            var byDay = Db.Sales.GroupBy(s => DayOf(s.At)).ToDictionary(g => g.Key, g => g.Sum(s => s.Total));
+            var expByDay = Db.Expenses.Where(e => (e.Day ?? "").StartsWith(month)).GroupBy(e => e.Day).ToDictionary(g => g.Key, g => g.Sum(e => e.Amount));
+            for (int i = 0; i < daysInMonth; i++)
+            {
+                string key = first.AddDays(i).ToString("yyyy-MM-dd");
+                decimal r, x;
+                byDay.TryGetValue(key, out r);
+                expByDay.TryGetValue(key, out x);
+                daily.Add(new Dictionary<string, object> { { "day", key }, { "total", r }, { "expenses", x } });
+            }
+
+            // Ay devam ediyorsa: bugüne kadarki günlük ortalamayla ay sonu tahmini. Girilen sabit giderler ayın tamamı için sayılır.
+            Dictionary<string, object> forecast = null;
+            decimal revenue = (decimal)cur["revenue"];
+            decimal variable = (decimal)cur["itemsCost"] + (decimal)cur["staffCost"] + (decimal)cur["freeCost"];
+            decimal operating = (decimal)cur["operating"];
+            if (isCurrent && elapsed > 0 && elapsed < daysInMonth)
+            {
+                decimal factor = (decimal)daysInMonth / elapsed;
+                decimal fRevenue = Math.Round(revenue * factor, 2);
+                decimal fVariable = Math.Round(variable * factor, 2);
+                forecast = new Dictionary<string, object>
+                {
+                    { "revenue", fRevenue }, { "costs", fVariable + operating }, { "net", fRevenue - fVariable - operating },
+                    { "dailyAvg", Math.Round(revenue / elapsed, 2) },
+                };
+            }
+            // Başa baş: girilen işletme giderlerini karşılamak için gereken günlük ciro (ürün maliyeti oranı da hesaba katılır).
+            decimal margin = revenue > 0 ? 1 - variable / revenue : 1;
+            decimal? breakevenDaily = margin > 0 && operating > 0 ? Math.Round(operating / margin / daysInMonth, 2) : (decimal?)null;
+
+            var months = new List<Dictionary<string, object>>();
+            for (int i = 11; i >= 0; i--)
+            {
+                var t = MonthTotals(first.AddMonths(-i).ToString("yyyy-MM"));
+                months.Add(new Dictionary<string, object>
+                {
+                    { "month", t["month"] }, { "revenue", t["revenue"] }, { "costs", t["costs"] }, { "net", t["net"] }, { "expensesTotal", t["expensesTotal"] },
+                });
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "month", month }, { "current", cur }, { "daily", daily }, { "months", months },
+                { "isCurrent", isCurrent }, { "elapsedDays", elapsed }, { "daysInMonth", daysInMonth },
+                { "forecast", forecast }, { "breakevenDaily", breakevenDaily }, { "goodsCategory", GoodsCategory },
             };
         }
     }

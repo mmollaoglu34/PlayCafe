@@ -342,6 +342,16 @@ Tüm veriler `data\db.json` dosyasındadır. Her kayıtta bir önceki hali `data
 - Şifreler listede gizlidir; **Göster** veya **⧉ (kopyala)** ile tek tek açılır. Kopyalanan şifre 30 saniye sonra panodan silinir.
 - **Üret** düğmesi 16 karakterlik rastgele şifre oluşturur.
 
+## 10. Gelir-Gider (kâr-zarar)
+
+**Gelir-Gider** sekmesinde işletmenin tüm ödemeleri girilir ve ayın kâr-zarar durumu görülür.
+
+- **+ Gider ekle:** gider türü (Kira, Elektrik, Personel maaşı, Mal alımı… ya da yazdığınız başka bir tür), tutar, ödeme tarihi, açıklama ve ödeme şekli girilir. Yanlış girilen gider **Giderler** sekmesinde düzeltilir ya da silinir.
+- **Sabit giderler:** "Her ay tekrarlanan sabit gider" işaretlenen ödemeler (kira, internet, maaş) yeni ayda **Sabit giderleri bu aya ekle** düğmesiyle tek seferde eklenir; sonra tutar değiştiyse düzeltilir.
+- **Kâr-Zarar sekmesi:** ayın cirosu, satılan ürünlerin maliyeti ve girilen giderler karşılaştırılır. Net kâr/zarar, cironun giderleri yüzde kaç karşıladığı, başa baş için gereken günlük ciro ve son 12 ayın ciro-gider grafiği gösterilir. Ay devam ediyorsa bugüne kadarki günlük ortalamayla ay sonu tahmini de çıkar (henüz girilmemiş faturalar tahmine dahil değildir).
+- **Mal alımı:** ürün kartlarına maliyet girildiği için satılan ürünün maliyeti kârdan zaten düşülür. Bu yüzden "Mal alımı" türündeki ödemeler kâr hesabına ikinci kez yazılmaz; yalnızca **Nakit akışı** kutusunda (ciro − bu ay yapılan tüm ödemeler) görünür.
+- Ciro iş gününe göre (gün başlangıç saati), giderler ödeme tarihine göre aya yazılır.
+
 ## Dosyalar
 
 | Dosya | Görev |

@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.17-6';
+const APP_VER = '2026.12.17-7';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -1382,6 +1382,7 @@ function renderVault() {
       <input id="vaultSearch" placeholder="Ara…" value="${esc(vaultState.filter)}" style="max-width:220px">
       <button data-vault="change">Ana parolayı değiştir</button>
       <button data-vault="lock">Kilitle</button>
+      <button data-vault="import">Toplu ekle</button>
       <button class="primary" data-vault="new">+ Yeni kayıt</button></div>
     <div class="section table-wrap"><table>
       <thead><tr><th>Platform / hesap</th><th>Kategori</th><th>Kullanıcı adı</th><th>Şifre</th><th>Not</th><th></th></tr></thead>
@@ -1436,6 +1437,7 @@ $('#view').addEventListener('click', async (e) => {
         break;
       }
       case 'change': openVaultChange(); break;
+      case 'import': openVaultImport(); break;
     }
   } catch (err) { toast(err.message, true); }
 });
@@ -1477,6 +1479,182 @@ function openVaultEntry(entry) {
           if (entry) delete vaultState.shown[entry.id];
           closeModal(); toast('Kaydedildi'); loadVault();
         } catch (err) { toast(err.message, true); }
+      };
+    },
+  });
+}
+
+// ---------- Şifre kasası: toplu içe aktarma ----------
+// Desteklenen biçimler (satır başına bir kayıt):
+//   Ad;Kullanıcı;Şifre;Kategori;Adres;Not   (ayraç: sekme, ; | veya , olabilir; Excel'den kopyalanan satırlar sekmelidir)
+// İlk satır başlık olabilir (ör. "Ad;Şifre;Kullanıcı"), o zaman sütun sırası başlıktan okunur.
+// Ya da boş satırla ayrılmış bloklar:
+//   Steam
+//   Kullanıcı: abc
+//   Şifre: 123
+const VAULT_FIELDS = [
+  ['title', /^(ad|adı|isim|platform|hesap|başlık|baslik|title|name|site adı)$/],
+  ['username', /^(kullanıcı|kullanici|kullanıcı ?adı|kullanici ?adi|kullanıcı adı \/ e-posta|user|username|login|e-?posta|eposta|e-?mail|mail|hesap adı|id)$/],
+  ['password', /^(şifre|sifre|parola|password|pass|pwd|pw)$/],
+  ['category', /^(kategori|category|grup|tür|tur)$/],
+  ['url', /^(adres|url|site|link|web|web sitesi|website)$/],
+  ['note', /^(not|notlar|note|notes|açıklama|aciklama)$/],
+];
+const VAULT_ORDER = ['title', 'username', 'password', 'category', 'url', 'note'];
+
+function vaultFieldOf(label) {
+  const l = label.trim().toLocaleLowerCase('tr').replace(/\s+/g, ' ');
+  const f = VAULT_FIELDS.find(([, re]) => re.test(l));
+  return f ? f[0] : null;
+}
+
+function parseVaultText(text) {
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  const labelRe = /^\s*([^:=\t;|,]{1,25}?)\s*[:=]\s*(.*)$/;
+  const labeled = lines.filter((l) => { const m = l.match(labelRe); return m && vaultFieldOf(m[1]); }).length;
+  const rows = [];
+  if (labeled >= 2 && labeled * 3 >= lines.filter((l) => l.trim()).length) {
+    // Blok biçimi: boş satırla ayrılmış "Etiket: değer" grupları.
+    let cur = null;
+    const flush = () => { if (cur) rows.push(cur); cur = null; };
+    for (const raw of lines) {
+      const l = raw.trim();
+      if (!l) { flush(); continue; }
+      const m = l.match(labelRe);
+      const field = m && vaultFieldOf(m[1]);
+      if (!cur) cur = { title: '', username: '', password: '', category: '', url: '', note: '' };
+      if (field) {
+        // Aynı alan ikinci kez gelirse yeni kayıt başlamış sayılır (boş satır konmamışsa).
+        if (cur[field] && field !== 'note') { flush(); cur = { title: '', username: '', password: '', category: '', url: '', note: '' }; }
+        cur[field] = field === 'note' && cur.note ? cur.note + '\n' + m[2].trim() : m[2].trim();
+      } else if (!cur.title) cur.title = l.replace(/[:\-–]+$/, '').trim();
+      else if (/^(https?:\/\/|www\.)/i.test(l) && !cur.url) cur.url = l;
+      else { flush(); cur = { title: l.replace(/[:\-–]+$/, '').trim(), username: '', password: '', category: '', url: '', note: '' }; }
+    }
+    flush();
+    return rows;
+  }
+  // Satır biçimi: en çok satırda geçen ayraç seçilir.
+  const data = lines.filter((l) => l.trim() && !/^\s*(#|\/\/)/.test(l));
+  if (!data.length) return rows;
+  const delim = ['\t', ';', '|', ','].map((d) => [d, data.filter((l) => l.includes(d)).length])
+    .sort((a, b) => b[1] - a[1])[0];
+  const sep = delim[1] ? delim[0] : null;
+  const split = (l) => (sep ? l.split(sep) : [l]).map((c) => c.trim().replace(/^"(.*)"$/, '$1'));
+  let order = VAULT_ORDER;
+  const head = split(data[0]).map(vaultFieldOf);
+  if (head.filter(Boolean).length >= 2) { order = head; data.shift(); }
+  for (const l of data) {
+    const cells = split(l);
+    const r = { title: '', username: '', password: '', category: '', url: '', note: '' };
+    cells.forEach((c, i) => {
+      const f = order[i];
+      if (f) r[f] = c;
+      else if (c) r.note = r.note ? r.note + ' ' + c : c; // fazla sütunlar nota eklenir
+    });
+    // Başlıkta ad yoksa adres ya da kullanıcı adı ad olarak kullanılır.
+    if (!r.title) r.title = (r.url || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    rows.push(r);
+  }
+  return rows;
+}
+
+function readTextFile(file) {
+  const read = (enc) => new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error);
+    fr.readAsText(file, enc);
+  });
+  // Not Defteri'nin eski "ANSI" kayıtları Türkçe karakterlerde bozulmasın.
+  return read('utf-8').then((t) => (t.includes('\uFFFD') ? read('windows-1254') : t));
+}
+
+function openVaultImport() {
+  const st = { rows: null, keep: [], category: '', show: false };
+  const key = (r) => `${(r.title || '').trim().toLocaleLowerCase('tr')}\n${(r.username || '').trim().toLocaleLowerCase('tr')}`;
+  const existing = new Set(vaultState.entries.map(key));
+  const problem = (r, i) => {
+    if (!r.title.trim()) return 'Ad yok';
+    if (existing.has(key(r))) return 'Zaten kayıtlı';
+    if (st.rows.slice(0, i).some((x) => key(x) === key(r))) return 'Listede tekrar';
+    if (!r.password) return 'Şifre yok';
+    return '';
+  };
+  const blocking = (p) => p && p !== 'Şifre yok';
+  openModal({
+    title: 'Toplu kayıt ekle',
+    wide: true,
+    render: () => {
+      if (!st.rows) return `
+        <p class="muted small" style="margin-top:0">Kayıtları aşağıya yapıştırın ya da bir .txt dosyası seçin. Her satır bir kayıt:
+          <span class="mono">Ad;Kullanıcı adı;Şifre;Kategori;Adres;Not</span> (sadece ilk üçü de yeter).
+          Ayraç olarak noktalı virgül, sekme (Excel'den kopyalama), | ya da virgül olabilir. İlk satır başlıksa (ör. <span class="mono">Ad;Şifre;Kullanıcı</span>) sütun sırası ondan okunur.
+          Ayrıca boş satırla ayrılmış <span class="mono">Kullanıcı: …</span> / <span class="mono">Şifre: …</span> blokları da olur.</p>
+        <div class="field"><textarea id="viText" rows="12" class="mono" spellcheck="false" placeholder="Steam;oyuncu01;Sifre123;Oyun&#10;Instagram;alpstation;Gizli456;Sosyal medya&#10;&#10;ya da:&#10;&#10;Netflix&#10;Kullanıcı: kafe@ornek.com&#10;Şifre: abc123"></textarea></div>
+        <div class="row" style="gap:8px;align-items:center">
+          <input type="file" id="viFile" accept=".txt,.csv,text/plain" hidden><button type="button" id="viPick">.txt dosyası seç…</button>
+          <span class="muted small" id="viFileName"></span></div>
+        <div class="footer"><button type="button" data-close>Vazgeç</button><button class="primary" type="button" id="viParse">Önizle</button></div>`;
+      const probs = st.rows.map(problem);
+      const chosen = st.keep.filter((k, i) => k && !blocking(probs[i])).length;
+      return `
+        <p class="muted small" style="margin-top:0">${st.rows.length} satır okundu. İşareti kaldırdığınız satırlar eklenmez; "Zaten kayıtlı" ve "Ad yok" olanlar atlanır.</p>
+        <div class="field"><span>Kategorisi boş olanlara</span><input id="viCat" list="vaultCats" value="${esc(st.category)}" placeholder="ör. Oyun (isteğe bağlı)" style="max-width:260px">
+          <label class="small" style="margin-left:12px"><input type="checkbox" id="viShow" ${st.show ? 'checked' : ''}> Şifreleri göster (doğru bölündü mü kontrol için)</label>
+          <datalist id="vaultCats">${[...new Set(vaultState.entries.map((x) => x.category).filter(Boolean))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>
+        <div class="items-scroll" style="max-height:50vh;overflow:auto"><table><thead><tr><th></th><th>Ad</th><th>Kullanıcı adı</th><th>Şifre</th><th>Kategori</th><th>Adres</th><th>Not</th><th></th></tr></thead><tbody>
+        ${st.rows.map((r, i) => `<tr${blocking(probs[i]) ? ' class="muted"' : ''}>
+          <td><input type="checkbox" data-vi="${i}" ${st.keep[i] && !blocking(probs[i]) ? 'checked' : ''} ${blocking(probs[i]) ? 'disabled' : ''}></td>
+          <td>${esc(r.title)}</td><td class="mono">${esc(r.username)}</td>
+          <td class="mono">${r.password ? (st.show ? esc(r.password) : '•'.repeat(Math.min(r.password.length, 10))) : '<span class="muted">—</span>'}</td>
+          <td>${esc(r.category || st.category)}</td><td class="small">${esc(r.url)}</td><td class="small">${esc(r.note)}</td>
+          <td class="small" style="white-space:nowrap">${probs[i] ? `<span style="color:${blocking(probs[i]) ? 'var(--red)' : 'var(--yellow)'}">${probs[i]}</span>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="footer"><button type="button" id="viBack">Geri</button><button type="button" data-close>Vazgeç</button>
+          <button class="primary" type="button" id="viGo" ${chosen ? '' : 'disabled'}>${chosen} kaydı ekle</button></div>`;
+    },
+    bind: (box) => {
+      if (!st.rows) {
+        const ta = box.querySelector('#viText');
+        if (st.text) ta.value = st.text;
+        box.querySelector('#viPick').onclick = () => box.querySelector('#viFile').click();
+        box.querySelector('#viFile').onchange = async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          try {
+            ta.value = await readTextFile(file);
+            box.querySelector('#viFileName').textContent = file.name;
+          } catch (err) { toast('Dosya okunamadı', true); }
+        };
+        box.querySelector('#viParse').onclick = () => {
+          st.text = ta.value;
+          const rows = parseVaultText(ta.value);
+          if (!rows.length) { toast('Okunacak kayıt bulunamadı', true); return; }
+          st.rows = rows; st.keep = rows.map(() => true);
+          renderModal();
+        };
+        return;
+      }
+      box.querySelector('#viCat').oninput = (e) => {
+        st.category = e.target.value;
+        box.querySelectorAll('tbody tr').forEach((tr, i) => { if (!st.rows[i].category) tr.children[4].textContent = st.category; });
+      };
+      box.querySelectorAll('[data-vi]').forEach((c) => {
+        c.onchange = () => { st.keep[+c.dataset.vi] = c.checked; renderModal(); };
+      });
+      box.querySelector('#viShow').onchange = (e) => { st.show = e.target.checked; renderModal(); };
+      box.querySelector('#viBack').onclick = () => { st.rows = null; renderModal(); };
+      box.querySelector('#viGo').onclick = async (e) => {
+        const probs = st.rows.map(problem);
+        const items = st.rows.filter((r, i) => st.keep[i] && !blocking(probs[i]))
+          .map((r) => ({ ...r, category: r.category || st.category.trim() }));
+        e.target.disabled = true;
+        try {
+          const r = await vaultCall('import', { items });
+          closeModal();
+          toast(`${r.added} kayıt eklendi${r.skipped ? `, ${r.skipped} atlandı` : ''}`);
+          loadVault();
+        } catch (err) { e.target.disabled = false; toast(err.message, true); }
       };
     },
   });

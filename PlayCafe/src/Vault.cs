@@ -75,6 +75,8 @@ namespace PlayCafe
                             return new Dictionary<string, object> { { "password", Find(S(b, "id")).Password ?? "" } };
                         case "save":
                             return SaveEntry(b);
+                        case "import":
+                            return Import(b);
                         case "delete":
                             {
                                 var e = Find(S(b, "id"));
@@ -121,6 +123,44 @@ namespace PlayCafe
                 Save();
                 Log("Şifre kasası: kayıt " + (string.IsNullOrEmpty(id) ? "eklendi" : "güncellendi") + " (" + e.Title + ")");
                 return new Dictionary<string, object> { { "id", e.Id } };
+            }
+
+            // Toplu içe aktarma: tek seferde birden çok kayıt eklenir, dosya bir kez yazılır.
+            // Aynı ad + kullanıcı adına sahip kayıt zaten varsa (büyük/küçük harf fark etmez) atlanır.
+            static object Import(Dictionary<string, object> b)
+            {
+                const int MaxItems = 2000;
+                var items = List(b, "items");
+                if (items.Count == 0) throw new UserError("Aktarılacak kayıt yok.");
+                if (items.Count > MaxItems) throw new UserError("Tek seferde en fazla " + MaxItems + " kayıt aktarılabilir.");
+                var seen = new HashSet<string>(entries.Select(e => Key(e.Title, e.Username)));
+                long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                int added = 0, skipped = 0;
+                foreach (var o in items)
+                {
+                    var d = o as Dictionary<string, object>;
+                    string title = d == null ? "" : Trim(S(d, "title"));
+                    if (title == "") { skipped++; continue; }
+                    string username = Trim(S(d, "username"));
+                    if (!seen.Add(Key(title, username))) { skipped++; continue; }
+                    entries.Add(new VaultEntry
+                    {
+                        Id = NewId(), Title = title, Category = Trim(S(d, "category")), Url = Trim(S(d, "url")),
+                        Username = username, Password = S(d, "password") ?? "", Note = S(d, "note") ?? "", Updated = now,
+                    });
+                    added++;
+                }
+                if (added > 0)
+                {
+                    Save();
+                    Log("Şifre kasası: toplu içe aktarma, " + added + " kayıt eklendi" + (skipped > 0 ? ", " + skipped + " atlandı" : ""));
+                }
+                return new Dictionary<string, object> { { "added", added }, { "skipped", skipped } };
+            }
+
+            static string Key(string title, string username)
+            {
+                return Trim(title).ToLowerInvariant() + "\n" + Trim(username).ToLowerInvariant();
             }
 
             static string Trim(string s) { return (s ?? "").Trim(); }

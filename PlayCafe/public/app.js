@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.17-1';
+const APP_VER = '2026.12.17-3';
 'use strict';
 
 // ---------- Yardımcılar ----------

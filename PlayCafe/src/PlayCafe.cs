@@ -320,6 +320,21 @@ namespace PlayCafe
         public decimal ItemsCost { get; set; }
     }
 
+    // İşletme gideri (kira, fatura, maaş, mal alımı…). Day ödemenin yapıldığı gündür (yyyy-MM-dd).
+    public class Expense
+    {
+        public string Id { get; set; }
+        public long CreatedAt { get; set; }
+        public string Day { get; set; }
+        public string Category { get; set; }
+        public string Note { get; set; }
+        public decimal Amount { get; set; }
+        // cash | card | transfer
+        public string Method { get; set; }
+        // Her ay tekrarlanan sabit gider (kira, internet…): "Sabit giderleri bu aya ekle" ile sonraki aya kopyalanır.
+        public bool Recurring { get; set; }
+    }
+
     public class Db
     {
         public Settings Settings { get; set; }
@@ -331,6 +346,7 @@ namespace PlayCafe
         public List<StockMove> StockMoves { get; set; }
         public List<FreeSession> FreeSessions { get; set; }
         public List<CancelledSession> CancelledSessions { get; set; }
+        public List<Expense> Expenses { get; set; }
         public List<string> Log { get; set; }
         public VrConfig Vr { get; set; }
 
@@ -338,6 +354,7 @@ namespace PlayCafe
         {
             FreeSessions = new List<FreeSession>();
             CancelledSessions = new List<CancelledSession>();
+            Expenses = new List<Expense>();
             Settings = new Settings();
             Stations = new List<Station>();
             Products = new List<Product>();
@@ -364,7 +381,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.17-3";
+        const string AppVersion = "2026.12.17-4";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -525,6 +542,7 @@ namespace PlayCafe
                 if (Db.FreeSessions == null) Db.FreeSessions = new List<FreeSession>();
                 if (Db.Payments == null) Db.Payments = new List<Payment>();
                 if (Db.CancelledSessions == null) Db.CancelledSessions = new List<CancelledSession>();
+                if (Db.Expenses == null) Db.Expenses = new List<Expense>();
                 // Bekleyen ödemesi kalmamış "Ödeme bekleniyor" durumları (yarım kalmış hesap) açılışta çözülür.
                 foreach (var st in Db.Stations)
                     if (st.Session != null && st.Session.Closing && !Db.Payments.Any(x => x.Sale != null && x.Sale.Kind == "station" && x.Sale.SourceId == st.Id))
@@ -2185,6 +2203,28 @@ namespace PlayCafe
 
                 case "stats":
                     return Stats(q["from"], q["to"]);
+
+                case "expenses":
+                    return ExpenseList(q["month"]);
+
+                case "expenses/save":
+                    SaveExpense(b);
+                    break;
+
+                case "expenses/delete":
+                    {
+                        var e = Db.Expenses.FirstOrDefault(x => x.Id == S(b, "id"));
+                        if (e == null) throw new UserError("Gider bulunamadı.");
+                        Db.Expenses.Remove(e);
+                        Log(string.Format("Gider silindi: {0} {1} {2:0.00} TL", e.Day, e.Category, e.Amount));
+                        break;
+                    }
+
+                case "expenses/copy-recurring":
+                    return CopyRecurring(S(b, "month"));
+
+                case "pnl":
+                    return ProfitLoss(q["month"]);
 
                 case "settings":
                     return new Dictionary<string, object>

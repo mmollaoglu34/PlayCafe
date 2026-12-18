@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.17-7';
+const APP_VER = '2026.12.18-1';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -288,6 +288,7 @@ function stationCard(st, typeLabel) {
     </div>
     <div class="actions sub">
       <button data-act="switch" data-id="${st.id}" ${busy ? 'disabled' : ''} title="Hesap kapatmadan başka istasyona geç">⇄ Hesap taşı</button>
+      ${s.mode === 'fixed' && !s.free && !busy && !(s.prepaid && s.due <= 0) ? `<button data-act="mark-paid" data-id="${st.id}" title="Süreli oturumun ücreti alındı; oturum açık kalır">₺ Ücret alındı</button>` : ''}
       ${st.icafePc && st.icafePcName ? `<button data-act="steam-unlock" data-id="${st.id}" title="Steam hesap kilidini aç">Steam kilidi</button>` : ''}
       <button class="danger" data-act="cancel" data-id="${st.id}" ${busy ? 'disabled' : ''} title="Ücret almadan oturumu kapat">İptal</button>
     </div>
@@ -400,6 +401,7 @@ $('#view').addEventListener('click', (e) => {
     },
     'cat-order': () => openCategoryOrder(),
     'to-paid': () => openToPaid(id),
+    'mark-paid': () => openMarkPaid(id),
     'quick-clear': () => { Object.keys(quickCart).forEach((k) => delete quickCart[k]); quickExtras.length = 0; renderView(); },
     'quick-staff': () => openStaff(),
     'quick-checkout': () => openCheckout({ target: 'quick', items: Object.entries(quickCart).map(([productId, qty]) => ({ productId, qty })).concat(quickExtras.map((e) => ({ name: e.name, price: e.price, qty: 1 }))) }),
@@ -786,6 +788,40 @@ function openMore(id) {
   });
 }
 
+// Sonra ödemeli süreli oturumda ücret hesap kapatılmadan alınır: peşin ödeme olarak kaydedilir,
+// oturum sürer; çıkışta yalnızca kalan (sonradan eklenen ürün / süre) alınır.
+async function openMarkPaid(id) {
+  const st = station(id);
+  const s = st.session;
+  if (!s) return;
+  let quote = 0;
+  try { quote = (await api('station/quote', { id, rateName: s.rateName, minutes: s.limitMinutes })).amount || 0; }
+  catch (e) { quote = s.timeCost || 0; }
+  const suggested = Math.max(0, Math.round((quote + (s.itemsTotal || 0) - (s.prepaid || 0)) * 100) / 100);
+  openModal({
+    title: `${esc(st.name)} · Ücret alındı`,
+    render: () => `
+      <div class="breakdown notice">
+        <span>Süre ücreti (${s.limitMinutes} dk, ${esc(s.rateName)})</span><b>${fmtShort(quote)}</b>
+        ${s.itemsTotal ? `<span>Ürünler</span><b>${fmtShort(s.itemsTotal)}</b>` : ''}
+        ${s.prepaid ? `<span>Daha önce alınan</span><b>−${fmtShort(s.prepaid)}</b>` : ''}
+      </div>
+      <div class="field"><span>Alınan tutar (TL)</span><input name="paidAmount" type="number" min="1" step="1" value="${suggested || ''}" style="max-width:160px"></div>
+      <p class="muted">Oturum açık kalır, süre işlemeye devam eder. Tutar bugünün cirosuna yazılır; çıkışta Hesap al'da yalnızca kalan (sonradan eklenen süre veya ürün) alınır.</p>
+      <div class="footer"><button data-close>Vazgeç</button><button class="green big" id="paidCash">Nakit alındı</button><button class="green big" id="paidCard">Kart alındı</button></div>`,
+    bind: (box) => {
+      const go = async (method) => {
+        const amount = Number(box.querySelector('[name=paidAmount]').value) || 0;
+        if (amount <= 0) { toast('Alınan tutarı yazın.', true); return; }
+        await act('station/prepay', { id, amount, method }, `${st.name}: ${fmt(amount)} ücret alındı`);
+        closeModal();
+      };
+      box.querySelector('#paidCash').onclick = () => go('cash');
+      box.querySelector('#paidCard').onclick = () => go('card');
+    },
+  });
+}
+
 // Oturum iptali: tek onayla, ücret alınmaz, ürünler stoktan düşmez; günlük raporda "İptal edilen oturumlar"da görünür.
 async function quickCancel(id) {
   const st = station(id);
@@ -912,7 +948,8 @@ function readExtra(root) {
 }
 
 // Masaya / istasyona / adisyona ürün ekleme: hızlı satıştaki gibi arama ve kategori kutuları.
-function openItems(target, id) {
+// back verilirse (Hesap al ekranından gelindiyse) Tamam, güncel tutarla hesaba geri döner.
+function openItems(target, id, back) {
   let search = '';
   const title = target === 'station' ? station(id).name : (state.tabs.find((t) => t.id === id) || {}).label;
   const add = (productId, qty) => act('items/add', { target, id, productId, qty });
@@ -933,7 +970,7 @@ function openItems(target, id) {
         <div class="cart"><b>Eklenenler</b>${cartLines(items, 'data-line')}
           <div class="cart-total"><span>Toplam</span><span>${fmt(items.reduce((a, i) => a + i.price * i.qty, 0))}</span></div>
           ${extraForm('id="extraAdd"')}
-          <button class="primary" data-close>Tamam</button></div>
+          ${back ? '<button class="primary" id="itemsBack">Tamam · Hesaba dön</button>' : '<button class="primary" data-close>Tamam</button>'}</div>
       </div>`;
     },
     bind: (box) => {
@@ -948,6 +985,8 @@ function openItems(target, id) {
         }
       };
       box.querySelectorAll('[data-product]').forEach((b) => { b.onclick = () => add(b.dataset.product, 1); });
+      const backBtn = box.querySelector('#itemsBack');
+      if (backBtn) backBtn.onclick = back;
       box.querySelectorAll('[data-line]').forEach((b) => { b.onclick = () => add(b.dataset.line, Number(b.dataset.delta)); });
       box.querySelector('#extraAdd').onclick = async () => {
         const x = readExtra(box);
@@ -1006,6 +1045,8 @@ function openCheckout(req) {
   const at = state.now || 0;
   const money2 = (n) => Math.round(n * 100) / 100;
   const totalOf = () => money2(Math.max(0, money2(Math.max(0, p.time + p.items - f.discount)) - (p.prepaid || 0)));
+  // İstasyon ve adisyonda hesap ekranından ürün eklenebilir; dönünce tutar yeniden hesaplanır.
+  const canAdd = req.target === 'station' || req.target === 'tab';
   openModal({
     title: 'Hesap al',
     render: () => {
@@ -1016,7 +1057,7 @@ function openCheckout(req) {
         <div class="muted">${esc(p.label)} · ${p.note}</div>
         <div class="breakdown notice">
           ${p.time ? `<span>Süre ücreti</span><b>${fmtShort(p.time)}</b>` : ''}
-          <span>Ürünler</span><b>${fmtShort(p.items)}</b>
+          <span>Ürünler${canAdd ? ' <button id="addItems" title="Hesabı kapatmadan önce ürün ekle">+ Ürün ekle</button>' : ''}</span><b>${fmtShort(p.items)}</b>
           ${f.discount ? `<span>İndirim</span><b>−${fmtShort(f.discount)}</b>` : ''}
           ${prepaid ? `<span>Peşin ödendi</span><b>−${fmtShort(prepaid)}</b>` : ''}
         </div>
@@ -1030,6 +1071,8 @@ function openCheckout(req) {
     bind: (box) => {
       bindChips(box, 'method', (v) => { f.method = v; renderModal(); });
       bindSplit(box, (v) => { f.cash = v; });
+      const addBtn = box.querySelector('#addItems');
+      if (addBtn) addBtn.onclick = () => openItems(req.target, req.id, () => openCheckout(req));
       const d = box.querySelector('[name=discount]');
       d.onchange = () => { f.discount = money2(Math.max(0, Number(d.value) || 0)); renderModal(); };
       box.querySelector('#go').onclick = async () => {

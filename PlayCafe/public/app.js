@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.18-1';
+const APP_VER = '2026.12.18-2';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -2368,7 +2368,8 @@ function openExpense(x) {
       </div>
       <div class="field"><span>Açıklama (isteğe bağlı)</span><input name="enote" value="${esc(f.note)}" placeholder="ör. Aralık kirası, Ahmet maaş"></div>
       <div class="field"><span>Ödeme şekli</span>${chips('emethod', EXPENSE_METHODS, f.method)}</div>
-      <label class="row"><input type="checkbox" name="erecurring" ${f.recurring ? 'checked' : ''}> Her ay tekrarlanan sabit gider (kira, internet, maaş…)</label>
+      <label class="row"><input type="checkbox" name="erecurring" ${f.recurring ? 'checked' : ''}> Her aya otomatik ekle (kira, internet, maaş… sabit gider)</label>
+      <div class="muted small">İşaretlenince bu aydan sonraki aylara kendiliğinden eklenir; ay başında yeni aya da eklenir. Durdurmak için son aydakinin işaretini kaldırın.</div>
       <div class="footer"><button data-close>Vazgeç</button><button class="primary" id="go">Kaydet</button></div>`,
     bind: (box) => {
       const read = () => {

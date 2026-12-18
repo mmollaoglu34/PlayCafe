@@ -304,7 +304,10 @@ namespace PlayCafe
             e.Note = (S(b, "note") ?? "").Trim();
             e.Amount = amount;
             e.Method = method;
+            bool wasRecurring = e.Recurring && !string.IsNullOrEmpty(id);
             e.Recurring = S(b, "recurring") == "True";
+            // Yeni işaretlenen sabit gider, sonraki aylara (bu aya kadar) hemen eklenir; ileriki aylara ay başında kendiliğinden eklenir.
+            if (e.Recurring && !wasRecurring) CopyForward(e);
             Log(string.Format("Gider {0}: {1} {2} {3:0.00} TL", string.IsNullOrEmpty(id) ? "eklendi" : "düzeltildi", e.Day, e.Category, e.Amount));
         }
 
@@ -312,6 +315,50 @@ namespace PlayCafe
         static object CopyRecurring(string month)
         {
             month = MonthOrCurrent(month);
+            int added = CopyRecurringInto(month);
+            if (added > 0) { Log(string.Format("{0} sabit gider {1} ayına eklendi", added, month)); Save(); }
+            return new Dictionary<string, object> { { "added", added } };
+        }
+
+        // Ay değişince (iş gününe göre) geçen ayın sabit giderleri yeni aya kendiliğinden eklenir. Her ay yalnızca bir kez çalışır.
+        static void AutoRecurring()
+        {
+            string cur = BusinessToday().Substring(0, 7);
+            string last = Db.Settings.RecurringAutoMonth;
+            if (last == cur) return;
+            // İlk çalışmada bu ay elle düzenlenmiş olabilir; çift kayıt olmasın diye yalnızca ay işaretlenir, ertesi aydan başlar.
+            if (last == null) { Db.Settings.RecurringAutoMonth = cur; Save(); return; }
+            var m = DateTime.ParseExact(cur + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            DateTime lastM;
+            if (last != null && DateTime.TryParseExact(last + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out lastM) && lastM < m)
+                m = lastM.AddMonths(1);
+            int added = 0;
+            for (; string.CompareOrdinal(m.ToString("yyyy-MM"), cur) <= 0; m = m.AddMonths(1))
+                added += CopyRecurringInto(m.ToString("yyyy-MM"));
+            Db.Settings.RecurringAutoMonth = cur;
+            if (added > 0) Log(string.Format("{0} sabit gider otomatik eklendi ({1})", added, cur));
+            Save();
+        }
+
+        // Tek bir sabit gideri, kendi ayından sonraki aylara bu aya kadar ekler (o ayda aynısı varsa atlar).
+        static void CopyForward(Expense e)
+        {
+            string cur = BusinessToday().Substring(0, 7);
+            DateTime od = DateTime.ParseExact(e.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            for (var m = new DateTime(od.Year, od.Month, 1).AddMonths(1); string.CompareOrdinal(m.ToString("yyyy-MM"), cur) <= 0; m = m.AddMonths(1))
+            {
+                string month = m.ToString("yyyy-MM");
+                if (Db.Expenses.Any(x => (x.Day ?? "").StartsWith(month) && SameExpense(x, e))) continue;
+                Db.Expenses.Add(new Expense
+                {
+                    Id = NewId(), CreatedAt = Now(), Category = e.Category, Note = e.Note, Amount = e.Amount, Method = e.Method, Recurring = true,
+                    Day = m.AddDays(Math.Min(od.Day, DateTime.DaysInMonth(m.Year, m.Month)) - 1).ToString("yyyy-MM-dd"),
+                });
+            }
+        }
+
+        static int CopyRecurringInto(string month)
+        {
             var first = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
             string prev = first.AddMonths(-1).ToString("yyyy-MM");
             var existing = Db.Expenses.Where(e => (e.Day ?? "").StartsWith(month)).ToList();
@@ -330,8 +377,7 @@ namespace PlayCafe
                 existing.Add(copy);
                 added++;
             }
-            if (added > 0) { Log(string.Format("{0} sabit gider {1} ayına eklendi", added, month)); Save(); }
-            return new Dictionary<string, object> { { "added", added } };
+            return added;
         }
 
         // Bir ayın gelir-gider özeti. Satışlar iş gününe göre (gün başlangıç saati), giderler ödeme gününe göre aya yazılır.

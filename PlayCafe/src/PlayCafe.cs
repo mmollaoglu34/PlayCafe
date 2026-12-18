@@ -93,6 +93,8 @@ namespace PlayCafe
         // Kademeli fiyatta sınırı bu kadar dakika aşan oturum bir alt kademeden ücretlendirilir.
         public int StepTolerance { get; set; }
         public int SeedVersion { get; set; }
+        // Sabit giderlerin en son otomatik eklendiği ay (yyyy-MM). Her ay bir kez çalışır; silinen gider geri gelmez.
+        public string RecurringAutoMonth { get; set; }
         // Hızlı satış ekranındaki ürün kategorilerinin sırası (listede olmayanlar alfabetik olarak sona eklenir).
         public List<string> ProductCategoryOrder { get; set; }
         // Alt kategorilerin sırası (kategori içinde; listede olmayanlar alfabetik olarak sona).
@@ -381,7 +383,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.18-1";
+        const string AppVersion = "2026.12.18-2";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -867,6 +869,7 @@ namespace PlayCafe
                         actions.Add(delegate { Log(st.Name + ": süre doldu"); DeviceHold(st, true); });
                     }
                     if (changed) Save();
+                    AutoRecurring();
                 }
             }
             catch (Exception e)

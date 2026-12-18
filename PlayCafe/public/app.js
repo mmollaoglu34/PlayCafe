@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.18-2';
+const APP_VER = '2026.12.18-3';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -2973,6 +2973,9 @@ let stockProducts = [];
 
 function openStockForm(productId, mode) {
   const p = stockProducts.find((x) => x.Id === productId);
+  const t = new Date();
+  const todayStr = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  const ex = { method: 'transfer' };
   openModal({
     title: `${esc(p.Name)} · ${mode === 'in' ? 'Mal girişi' : 'Sayım'}`,
     render: () => mode === 'in' ? `
@@ -2982,15 +2985,34 @@ function openStockForm(productId, mode) {
         ${field('Birim alış fiyatı (TL, boş = değişmez)', `<input name="unitCost" type="number" step="0.01" placeholder="${p.Cost}">`)}
       </div>
       ${field('Not (tedarikçi, fatura no…)', '<input name="note">')}
+      <label class="row"><input type="checkbox" name="asExpense"> Gider olarak da yaz (Gelir-Gider'e "Mal alımı")</label>
+      <div id="expFields" hidden>
+        <div class="form-grid">
+          ${field('Ödeme tarihi', `<input name="expDay" type="date" value="${todayStr}">`)}
+          <div class="field"><span>Tutar</span><b id="expTotal">—</b></div>
+        </div>
+        <div class="field"><span>Ödeme şekli</span>${chips('expMethod', EXPENSE_METHODS, ex.method)}</div>
+        <p class="muted small">Tutar = gelen adet × birim alış fiyatı. Mal alımı kârdan düşülmez (maliyet satışta düşülür), nakit akışında görünür.</p>
+      </div>
       <div class="footer"><button data-close>Vazgeç</button><button class="primary" id="go">Stoğa ekle</button></div>` : `
       <p class="muted">Sistemdeki stok: <b>${p.Stock}</b>. Rafta saydığınız adedi girin, fark kayıtlara geçer.</p>
       ${field('Sayılan adet', `<input name="qty" type="number" min="0" value="${Math.max(0, p.Stock)}">`)}
       ${field('Not', '<input name="note" placeholder="ör. haftalık sayım, fire">')}
       <div class="footer"><button data-close>Vazgeç</button><button class="primary" id="go">Kaydet</button></div>`,
     bind: (box) => {
+      const v = (n) => (box.querySelector(`[name=${n}]`) || {}).value;
+      const asExp = box.querySelector('[name=asExpense]');
+      if (asExp) {
+        const total = () => { const q = Number(v('qty')) || 0; const c = Number(v('unitCost')) || p.Cost || 0; box.querySelector('#expTotal').textContent = q && c ? fmt(q * c) : '—'; };
+        asExp.onchange = () => { box.querySelector('#expFields').hidden = !asExp.checked; total(); };
+        box.querySelector('[name=qty]').oninput = total;
+        box.querySelector('[name=unitCost]').oninput = total;
+        bindChips(box, 'expMethod', (m) => { ex.method = m; });
+      }
       box.querySelector('#go').onclick = async () => {
-        const v = (n) => (box.querySelector(`[name=${n}]`) || {}).value;
-        await act(mode === 'in' ? 'stock/in' : 'stock/count', { productId, qty: Number(v('qty')), unitCost: Number(v('unitCost')) || 0, note: v('note') }, 'Stok güncellendi');
+        const expense = !!(asExp && asExp.checked);
+        await act(mode === 'in' ? 'stock/in' : 'stock/count', { productId, qty: Number(v('qty')), unitCost: Number(v('unitCost')) || 0, note: v('note'),
+          expense, expenseDay: v('expDay') || '', expenseMethod: ex.method }, expense ? 'Stok güncellendi, gider yazıldı' : 'Stok güncellendi');
         closeModal();
         loadStock();
       };

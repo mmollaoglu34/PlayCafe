@@ -383,7 +383,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.18-2";
+        const string AppVersion = "2026.12.18-3";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -2420,7 +2420,31 @@ namespace PlayCafe
                         {
                             if (qty <= 0) throw new UserError("Giriş miktarı girin.");
                             decimal unitCost = D(b, "unitCost", 0);
+                            // İstenirse mal alımı Gelir-Gider'e de yazılır (adet × birim alış). Hata olursa stok değişmeden durur.
+                            Expense goods = null;
+                            if (S(b, "expense") == "True")
+                            {
+                                decimal cost = unitCost > 0 ? unitCost : product.Cost;
+                                if (cost <= 0) throw new UserError("Gider yazmak için birim alış fiyatını girin.");
+                                DateTime ed;
+                                if (!DateTime.TryParseExact(S(b, "expenseDay") ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out ed))
+                                    throw new UserError("Ödeme tarihini girin.");
+                                string em = S(b, "expenseMethod");
+                                if (em != "cash" && em != "card" && em != "transfer") em = "transfer";
+                                string extra = (S(b, "note") ?? "").Trim();
+                                goods = new Expense
+                                {
+                                    Id = NewId(), CreatedAt = now, Day = ed.ToString("yyyy-MM-dd"), Category = GoodsCategory,
+                                    Note = string.Format("{0}× {1}{2}", qty, product.Name, extra == "" ? "" : " · " + extra),
+                                    Amount = Math.Round(qty * cost, 2), Method = em,
+                                };
+                            }
                             if (unitCost > 0) product.Cost = unitCost;
+                            if (goods != null)
+                            {
+                                Db.Expenses.Add(goods);
+                                Log(string.Format("Gider eklendi (mal girişi): {0} {1} {2:0.00} TL", goods.Day, goods.Note, goods.Amount));
+                            }
                             move.Kind = "in";
                             move.Qty = qty;
                             move.UnitCost = product.Cost;

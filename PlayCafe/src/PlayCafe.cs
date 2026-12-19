@@ -383,7 +383,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.18-3";
+        const string AppVersion = "2026.12.19-1";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -1514,6 +1514,26 @@ namespace PlayCafe
                         return;
                     }
                     WriteJson(ctx.Response, 200, UpdateApi(path.Substring(16), ReadBody(ctx.Request)));
+                    return;
+                }
+                if (path.StartsWith("/api/admin/"))
+                {
+                    // Yönetim kilidi (Dashboard, Raporlar, Gelir-Gider, Ayarlar): yalnızca bu uygulamanın sayfasından, POST ile.
+                    string aorigin = ctx.Request.Headers["Origin"];
+                    bool asame = string.IsNullOrEmpty(aorigin)
+                        || string.Equals(aorigin.TrimEnd('/'), ctx.Request.Url.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+                    if (!asame || ctx.Request.HttpMethod != "POST")
+                    {
+                        WriteJson(ctx.Response, 403, new Dictionary<string, object> { { "error", "İzin verilmedi." } });
+                        return;
+                    }
+                    object aresult = AdminLock.Api(path.Substring(11), ReadBody(ctx.Request), ctx.Request.Headers["X-Admin-Token"]);
+                    WriteJson(ctx.Response, 200, aresult ?? new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
+                if (path.StartsWith("/api/") && AdminLock.IsProtected(path.Substring(5)) && !AdminLock.Allowed(ctx.Request.Headers["X-Admin-Token"]))
+                {
+                    WriteJson(ctx.Response, 401, new Dictionary<string, object> { { "error", "Yönetim kilitli. Yönetim düğmesinden şifreyi girin." }, { "adminLocked", true } });
                     return;
                 }
                 if (path.StartsWith("/api/"))
@@ -2894,7 +2914,7 @@ namespace PlayCafe
             var staff = Db.StockMoves
                 .Where(m => m.Kind == "staff" && inRange(m.At))
                 .OrderByDescending(m => m.At).ToList();
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "day", day }, { "from", from }, { "to", to },
                 { "staff", staff },
@@ -2917,6 +2937,8 @@ namespace PlayCafe
                 { "itemsCost", list.Sum(s => s.ItemsCost) },
                 { "discount", list.Sum(s => s.Discount) },
             };
+            AddAll(result, Breakdown(list));
+            return result;
         }
 
         // ---------- Bilgisayar yönetimi (iCafe paneli yerine) ----------

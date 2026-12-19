@@ -16,11 +16,15 @@
       <button data-view="tabs">Adisyonlar <span id="tabCount" class="pill"></span></button>
       <button data-view="quick">Hızlı Satış</button>
       <button data-view="stock">Ürün ve Stok <span id="lowCount" class="pill warn-pill"></span></button>
-      <button data-view="dash">Dashboard</button>
-      <button data-view="report">Raporlar</button>
-      <button data-view="finance">Gelir-Gider</button>
       <button data-view="vault">Şifreler</button>
-      <button data-view="settings">Ayarlar</button>
+      <button id="adminBtn" class="admin-btn" title="Dashboard, Raporlar, Gelir-Gider ve Ayarlar">🔒 Yönetim</button>
+      <span id="adminGroup" class="admin-group" hidden>
+        <button data-view="dash">Dashboard</button>
+        <button data-view="report">Raporlar</button>
+        <button data-view="finance">Gelir-Gider</button>
+        <button data-view="settings">Ayarlar</button>
+        <button id="adminLockBtn" class="admin-lock" title="Yönetimi kapat">🔒 Kapat <small id="adminLeft"></small></button>
+      </span>
     </nav>
     <div class="clock" id="clock"></div>
     <span class="ver" id="appVer"></span>

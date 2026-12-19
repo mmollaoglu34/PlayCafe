@@ -363,6 +363,15 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 - Şifreler listede gizlidir; **Göster** veya **⧉ (kopyala)** ile tek tek açılır. Kopyalanan şifre 30 saniye sonra panodan silinir.
 - **Üret** düğmesi 16 karakterlik rastgele şifre oluşturur.
 
+## 9a. Yönetim (şifreli menü)
+
+**Dashboard, Raporlar, Gelir-Gider ve Ayarlar** üst menüde **🔒 Yönetim** düğmesinin altındadır.
+
+- İlk tıklamada yönetim şifresi belirlenir (en az 4 karakter). Sonraki tıklamalarda şifre sorulur; doğru girilince dört ekran menüde açılır.
+- **🔒 Kapat** ile kapatılır. 5 dakika fare/klavye kullanılmazsa ya da sayfa yenilenince kendiliğinden kapanır (son 60 saniye düğmede sayılır).
+- Kilit sunucuda da uygulanır: şifre girilmeden bu ekranların verisi ağdaki başka bir cihazdan da okunamaz. 5 hatalı denemeden sonra bekleme süresi başlar.
+- Şifre **Ayarlar > Yönetim şifresi**nden değiştirilir. Unutulursa kasa bilgisayarında `data\yonetim.key` dosyası silinir; sonraki tıklamada yeni şifre belirlenir.
+
 ## 10. Gelir-Gider (kâr-zarar)
 
 **Gelir-Gider** sekmesinde işletmenin tüm ödemeleri girilir ve ayın kâr-zarar durumu görülür.
@@ -372,6 +381,7 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 - **Kâr-Zarar sekmesi:** ayın cirosu, satılan ürünlerin maliyeti ve girilen giderler karşılaştırılır. Net kâr/zarar, cironun giderleri yüzde kaç karşıladığı, başa baş için gereken günlük ciro ve son 12 ayın ciro-gider grafiği gösterilir. Ay devam ediyorsa bugüne kadarki günlük ortalamayla ay sonu tahmini de çıkar (henüz girilmemiş faturalar tahmine dahil değildir).
 - **Mal alımı:** ürün kartlarına maliyet girildiği için satılan ürünün maliyeti kârdan zaten düşülür. Bu yüzden "Mal alımı" türündeki ödemeler kâr hesabına ikinci kez yazılmaz; yalnızca **Nakit akışı** kutusunda (ciro − bu ay yapılan tüm ödemeler) görünür.
 - Ciro iş gününe göre (gün başlangıç saati), giderler ödeme tarihine göre aya yazılır.
+- Ciro = kasaya giren para. Parçaları her zaman ciroya eşit toplanır: **süre + ürün + ek tutar** (indirim bu kalemlere tutarlarıyla orantılı düşülür) **± peşin/iade farkı**. Peşin/iade farkı; hesabı henüz kapanmamış ya da iptal edilip kasada kalan peşinler (+), başka gün alınıp o gün kapanan hesaptan düşülen peşinler (−) ve iadelerdir (−). Dashboard ve Raporlar'da altta "Sağlama" satırı bu toplamı gösterir.
 - **Dashboard > Genel bakış**ın en üstünde "Günlük hedef" kutusu: girilen giderlere göre o gün yapılması gereken ciro (başa baş), yapılan ciro ve fark **+ / −** olarak görünür. Birden fazla gün seçilirse toplamı ve gün gün tablosu da çıkar. O ay gider girilmemişse hedef hesaplanmaz.
 
 ## Dosyalar
@@ -386,6 +396,8 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 | `src/PlayCafe.cs`, `src/Program.cs` | Kaynak kod (süre/ücret, stok, iCafeCloud, Ödeal, priz kontrolü) |
 | `src/Vault.cs` | Şifre kasası (şifreleme ve kilit) |
 | `data/vault.dat` | Şifre kasası kayıtları (şifreli, ilk kullanımda oluşur) |
+| `src/Admin.cs` | Yönetim kilidi (Dashboard, Raporlar, Gelir-Gider, Ayarlar) |
+| `data/yonetim.key` | Yönetim şifresinin özeti (şifrenin kendisi saklanmaz) |
 | `src/derle.bat` | Kodda değişiklik yapılırsa `PlayCafe.exe`'yi yeniden derler; normal kullanımda gerekmez |
 | `public/index.html`, `app.js`, `style.css` | Kasa ekranı |
 | `public/ekran.html` | PlayStation yanındaki süre uyarı ekranı |

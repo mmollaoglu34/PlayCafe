@@ -3,7 +3,7 @@
 AlpStation oyun kafesinin kasa yazılımı. Sunucu: C# (.NET Framework, csc v4, C# 5: `$""` ve `?.` yok). Arayüz: düz JavaScript. Kullanıcıyla Türkçe konuşulur.
 
 ## Yapı
-- `PlayCafe/src`: sunucu. `PlayCafe.cs` (ana), `Vr.cs` (gözlükler), `Reports.cs`, `Vault.cs`, `ProductText.cs`, `Program.cs` (giriş, bekçi görevi).
+- `PlayCafe/src`: sunucu. `PlayCafe.cs` (ana), `Vr.cs` (gözlükler), `Reports.cs`, `Campaign.cs` (süre kampanyaları), `Vault.cs`, `ProductText.cs`, `Program.cs` (giriş, bekçi görevi).
 - `PlayCafe/public`: arayüz. `app.js`, `style.css`, `index.html`, `ekran.html`, `vnc.html`.
 - `PlayCafe/data`: çalışırken oluşur, gerçek veriyi ve şifreli anahtarları içerir. **Asla git'e eklenmez.**
 - Kurulum ve kullanım: `PlayCafe/KURULUM.md`.

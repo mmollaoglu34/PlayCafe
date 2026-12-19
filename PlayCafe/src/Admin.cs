@@ -1,4 +1,4 @@
-// PlayCafe yönetim kilidi: Dashboard, Raporlar, Gelir-Gider ve Ayarlar yalnızca yönetim şifresiyle açılır.
+// PlayCafe yönetim kilidi: Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar yalnızca yönetim şifresiyle açılır.
 // Şifre data\yonetim.key içinde PBKDF2-SHA256 özeti olarak durur (şifrenin kendisi saklanmaz).
 // Açılan oturum 5 dakika işlem yapılmazsa sunucuda da kapanır. Şifre unutulursa data\yonetim.key silinir,
 // ilk "Yönetim" tıklamasında yeni şifre belirlenir.
@@ -30,6 +30,7 @@ namespace PlayCafe
                 "stats", "sales", "sales/method", "expenses", "expenses/save", "expenses/delete", "expenses/copy-recurring", "pnl",
                 "settings", "settings/save", "stations/save", "logo/save", "logo/delete",
                 "icafe/test", "icafe/import-products", "icafe/import-pcs",
+                "campaigns", "campaigns/save", "campaigns/delete",
             };
 
             static string FilePath { get { return Path.Combine(Path.GetDirectoryName(DataFile), "yonetim.key"); } }

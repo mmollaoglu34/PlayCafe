@@ -357,3 +357,12 @@ input.guessed { border-color: var(--green); background: color-mix(in srgb, var(-
 .admin-group[hidden], #adminBtn[hidden] { display: none; }
 .admin-lock small { color: var(--red); margin-left: 4px; }
 .sum-check { margin: -4px 0 14px; }
+
+/* Kampanyalar */
+.campaign-note { background: rgba(46, 160, 67, .12); border: 1px solid rgba(46, 160, 67, .35); color: var(--green); border-radius: 8px; padding: 6px 10px; margin: 6px 0; font-size: 13px; }
+.campaign-tag { color: var(--green); font-weight: 600; }
+.campaign-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.campaign-list .section { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.campaign-card.off { opacity: .6; }
+.campaign-name { font-size: 16px; }
+.check-row { display: flex; flex-wrap: wrap; gap: 4px 14px; }

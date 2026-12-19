@@ -176,6 +176,8 @@ namespace PlayCafe
         public List<Prepayment> Prepaid { get; set; }
         // Bu oturuma birleştirilen başka istasyon hesapları (ör. iki simülatör müşterisi tek PlayStation'a geçti).
         public List<CarriedPart> Carried { get; set; }
+        // Oturum başlarken geçerli olan süre kampanyaları (Campaign.cs).
+        public List<SessionCampaign> Campaigns { get; set; }
         public Session() { Segments = new List<Segment>(); Items = new List<LineItem>(); Path = new List<string>(); Mode = "open"; }
     }
 
@@ -259,6 +261,10 @@ namespace PlayCafe
         // İstasyon hesabında toplamdan düşülen peşin ödeme.
         public decimal Prepaid { get; set; }
         public string Note { get; set; }
+        // Uygulanan süre kampanyası ve bedava verilen dakika.
+        public string CampaignId { get; set; }
+        public string CampaignName { get; set; }
+        public int CampaignMinutes { get; set; }
         public Sale() { Items = new List<LineItem>(); }
     }
 
@@ -349,6 +355,7 @@ namespace PlayCafe
         public List<FreeSession> FreeSessions { get; set; }
         public List<CancelledSession> CancelledSessions { get; set; }
         public List<Expense> Expenses { get; set; }
+        public List<Campaign> Campaigns { get; set; }
         public List<string> Log { get; set; }
         public VrConfig Vr { get; set; }
 
@@ -357,6 +364,7 @@ namespace PlayCafe
             FreeSessions = new List<FreeSession>();
             CancelledSessions = new List<CancelledSession>();
             Expenses = new List<Expense>();
+            Campaigns = new List<Campaign>();
             Settings = new Settings();
             Stations = new List<Station>();
             Products = new List<Product>();
@@ -383,7 +391,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.19-1";
+        const string AppVersion = "2026.12.20-1";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -545,6 +553,7 @@ namespace PlayCafe
                 if (Db.Payments == null) Db.Payments = new List<Payment>();
                 if (Db.CancelledSessions == null) Db.CancelledSessions = new List<CancelledSession>();
                 if (Db.Expenses == null) Db.Expenses = new List<Expense>();
+                if (Db.Campaigns == null) Db.Campaigns = new List<Campaign>();
                 // Bekleyen ödemesi kalmamış "Ödeme bekleniyor" durumları (yarım kalmış hesap) açılışta çözülür.
                 foreach (var st in Db.Stations)
                     if (st.Session != null && st.Session.Closing && !Db.Payments.Any(x => x.Sale != null && x.Sale.Kind == "station" && x.Sale.SourceId == st.Id))
@@ -756,6 +765,10 @@ namespace PlayCafe
             long ms = ElapsedMs(s, now);
             decimal minutes = ms / 60000m;
             if (s.Free) { billMinutes = (int)Math.Ceiling(minutes); return 0; }
+            // Kampanya: bedava dakikalar ücretlendirilen süreden düşülür (tüm tarifelere aynı oranda).
+            SessionCampaign camp;
+            int freeMin = BestFree(s.Campaigns, (int)Math.Ceiling(minutes - 0.0001m), out camp);
+            if (freeMin > 0) minutes = Math.Max(0, minutes - freeMin);
             int round = Math.Max(1, st.RoundMinutes);
             int minimum = s.MinimumMinutes > 0 ? s.MinimumMinutes : st.MinimumMinutes;
             int hourlyMinutes = Math.Max(minimum, (int)Math.Ceiling(minutes / round) * round);
@@ -788,9 +801,9 @@ namespace PlayCafe
         }
 
         // Süreli oturumun tam süre ücreti (peşin tutar önerisi).
-        static decimal QuoteFixed(Station st, RateOption rate, int minutes, long now)
+        static decimal QuoteFixed(Station st, RateOption rate, int minutes, long now, List<SessionCampaign> campaigns = null)
         {
-            var q = new Session { MinimumMinutes = TypeOf(st).MinimumMinutes };
+            var q = new Session { MinimumMinutes = TypeOf(st).MinimumMinutes, Campaigns = campaigns };
             ApplyRate(q, rate);
             q.Path.Add(st.Name);
             StartClock(q, now - minutes * 60000L);
@@ -1809,13 +1822,21 @@ namespace PlayCafe
                         };
                         if (s.Free) { s.Mode = "open"; s.Note = (S(b, "note") ?? "").Trim(); }
                         if (s.Mode == "fixed" && s.LimitMinutes <= 0) throw new UserError("Süre girin.");
+                        // Kampanya otomatik uygulanır; kasiyer "Kampanyasız" seçerse uygulanmaz.
+                        if (!s.Free && S(b, "noCampaign") != "True")
+                        {
+                            var camps = CampaignsFor(st, now);
+                            if (camps.Count > 0) s.Campaigns = camps;
+                        }
+                        // Süreli oturumda seçilen süre ödenen süredir; bedava süre limite eklenir.
+                        if (s.Mode == "fixed") s.LimitMinutes = TotalForPaid(s.Campaigns, s.LimitMinutes);
                         string pre = S(b, "prepay");
                         decimal preAmount = 0;
                         if (!s.Free && (pre == "cash" || pre == "card"))
                         {
                             if (s.Mode != "fixed") throw new UserError("Peşin ödeme yalnızca süreli oturumda alınır.");
                             preAmount = D(b, "prepayAmount", 0);
-                            if (preAmount <= 0 && s.Mode == "fixed") preAmount = QuoteFixed(st, rate, s.LimitMinutes, now);
+                            if (preAmount <= 0 && s.Mode == "fixed") preAmount = QuoteFixed(st, rate, s.LimitMinutes, now, s.Campaigns);
                             if (preAmount <= 0) throw new UserError("Peşin tutarı girin.");
                         }
                         ApplyRate(s, rate);
@@ -1826,7 +1847,8 @@ namespace PlayCafe
                         bool free = s.Free;
                         actions.Add(delegate { DeviceStart(st, free); });
                         if (free) Log(string.Format("{0}: ücretsiz oturum başladı{1}", st.Name, s.Note == "" ? "" : " (" + s.Note + ")"));
-                        else Log(string.Format("{0}: başladı ({1}{2})", st.Name, rate.Name, s.Mode == "fixed" ? ", " + s.LimitMinutes + " dk" : ""));
+                        else Log(string.Format("{0}: başladı ({1}{2}{3})", st.Name, rate.Name, s.Mode == "fixed" ? ", " + s.LimitMinutes + " dk" : "",
+                            s.Campaigns != null ? ", kampanya: " + string.Join(" / ", s.Campaigns.Select(c => c.Name)) : ""));
                         if (preAmount > 0) AddPrepay(st, s, preAmount, pre, now);
                         break;
                     }
@@ -1836,7 +1858,20 @@ namespace PlayCafe
                         var st = FindStation(S(b, "id"));
                         var rate = FindRate(st, S(b, "rateName"));
                         int minutes = Math.Max(1, I(b, "minutes", 60));
-                        result = new Dictionary<string, object> { { "amount", QuoteFixed(st, rate, minutes, now) } };
+                        // session=True: açık oturumun kendi kampanyasıyla, verilen süre toplam süredir (Ücret alındı).
+                        // Aksi halde: şimdi başlayacak oturum; verilen süre ödenen süredir, bedava süre üstüne eklenir.
+                        List<SessionCampaign> camps;
+                        int total;
+                        if (S(b, "session") == "True" && st.Session != null) { camps = st.Session.Campaigns; total = minutes; }
+                        else { camps = S(b, "noCampaign") == "True" ? null : CampaignsFor(st, now); total = TotalForPaid(camps, minutes); }
+                        SessionCampaign best;
+                        int bonus = BestFree(camps, total, out best);
+                        result = new Dictionary<string, object>
+                        {
+                            { "amount", QuoteFixed(st, rate, total, now, camps) }, { "total", total }, { "bonus", bonus },
+                            { "campaign", best != null ? best.Name : null },
+                            { "campaigns", (camps ?? new List<SessionCampaign>()).Select(c => c.Name).ToList() },
+                        };
                         break;
                     }
 
@@ -1898,6 +1933,7 @@ namespace PlayCafe
                         bool fromStart = S(b, "from") != "now";
                         s.Free = false;
                         s.Note = null;
+                        if (S(b, "noCampaign") != "True") { var camps = CampaignsFor(st, s.StartedAt); if (camps.Count > 0) s.Campaigns = camps; }
                         ApplyRate(s, rate);
                         if (fromStart)
                         {
@@ -1930,7 +1966,13 @@ namespace PlayCafe
                             s.Mode = "fixed";
                             s.LimitMinutes = (int)Math.Ceiling(ElapsedMs(s, now) / 60000m);
                         }
-                        s.LimitMinutes = Math.Max(1, s.LimitMinutes + minutes);
+                        if (s.Campaigns != null && s.Campaigns.Count > 0)
+                        {
+                            // Kampanyalı oturumda eklenen süre ödenen süreye eklenir; bedava süre yeniden hesaplanır.
+                            int paid = Math.Max(1, PaidOfTotal(s.Campaigns, s.LimitMinutes) + minutes);
+                            s.LimitMinutes = TotalForPaid(s.Campaigns, paid);
+                        }
+                        else s.LimitMinutes = Math.Max(1, s.LimitMinutes + minutes);
                         if (s.Expired && ElapsedMs(s, now) < s.LimitMinutes * 60000L)
                         {
                             s.Expired = false;
@@ -2061,7 +2103,9 @@ namespace PlayCafe
                             int minutes = I(b, "minutes", 0);
                             if (minutes <= 0) throw new UserError("Yeni istasyon için süre girin.");
                             s.Mode = "fixed";
-                            s.LimitMinutes = playedMinutes + minutes;
+                            s.LimitMinutes = s.Campaigns != null && s.Campaigns.Count > 0
+                                ? TotalForPaid(s.Campaigns, PaidOfTotal(s.Campaigns, playedMinutes) + minutes)
+                                : playedMinutes + minutes;
                         }
                         else if (mode == "open") { if (PrepaidTotal(s) > 0) throw new UserError("Peşin ödenen oturum süresiz yapılamaz; süreli devam edin."); s.Mode = "open"; }
                         if (s.Mode == "fixed" && ElapsedMs(s, now) >= s.LimitMinutes * 60000L)
@@ -2544,6 +2588,14 @@ namespace PlayCafe
                         };
                     }
 
+                case "campaigns":
+                    return CampaignApi(route, b);
+
+                case "campaigns/save":
+                case "campaigns/delete":
+                    result = CampaignApi(route, b);
+                    break;
+
                 default:
                     throw new UserError("Bilinmeyen istek: " + route);
             }
@@ -2630,6 +2682,10 @@ namespace PlayCafe
                 StopClock(s, billAt);
                 int minutes;
                 sale.TimeCost = TimeCost(s, billAt, out minutes);
+                SessionCampaign camp;
+                sale.CampaignMinutes = BestFree(s.Campaigns, (int)Math.Ceiling(ElapsedMs(s, billAt) / 60000m - 0.0001m), out camp);
+                if (camp != null) { sale.CampaignId = camp.Id; sale.CampaignName = camp.Name; }
+                else sale.CampaignMinutes = 0;
                 sale.Minutes = minutes;
                 sale.Items = s.Items.ToList();
                 sale.SourceId = st.Id;
@@ -2886,8 +2942,13 @@ namespace PlayCafe
                 decimal timeCost = TimeCost(s, now, out minutes);
                 long elapsed = ElapsedMs(s, now);
                 decimal itemsTotal = ItemsTotal(s.Items);
+                SessionCampaign camp;
+                int campFree = s.Free ? 0 : BestFree(s.Campaigns, (int)Math.Ceiling(elapsed / 60000m - 0.0001m), out camp);
                 view["session"] = new Dictionary<string, object>
                 {
+                    { "campaigns", s.Free || s.Campaigns == null ? new List<string>() : s.Campaigns.Select(c => c.Name).ToList() },
+                    { "campaignFree", campFree },
+                    { "campaignBonus", s.Mode == "fixed" && !s.Free ? BestFree(s.Campaigns, s.LimitMinutes, out camp) : 0 },
                     { "startedAt", s.StartedAt }, { "mode", s.Mode }, { "limitMinutes", s.LimitMinutes },
                     { "rateName", s.RateName }, { "hourly", s.Hourly }, { "steps", s.Steps ?? new List<PriceStep>() }, { "running", Running(s) },
                     { "expired", s.Expired }, { "closing", s.Closing }, { "elapsedMs", elapsed },
@@ -2967,6 +3028,8 @@ namespace PlayCafe
                 { "itemsTotal", list.Sum(s => s.ItemsTotal) },
                 { "itemsCost", list.Sum(s => s.ItemsCost) },
                 { "discount", list.Sum(s => s.Discount) },
+                { "campaignMinutes", list.Sum(s => s.CampaignMinutes) },
+                { "campaignCount", list.Count(s => s.CampaignMinutes > 0) },
             };
             AddAll(result, Breakdown(list));
             return result;

@@ -370,12 +370,24 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 
 ## 9a. Yönetim (şifreli menü)
 
-**Dashboard, Raporlar, Gelir-Gider ve Ayarlar** üst menüde **🔒 Yönetim** düğmesinin altındadır.
+**Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar** üst menüde **🔒 Yönetim** düğmesinin altındadır.
 
-- İlk tıklamada yönetim şifresi belirlenir (en az 4 karakter). Sonraki tıklamalarda şifre sorulur; doğru girilince dört ekran menüde açılır.
+- İlk tıklamada yönetim şifresi belirlenir (en az 4 karakter). Sonraki tıklamalarda şifre sorulur; doğru girilince bu ekranlar menüde açılır.
 - **🔒 Kapat** ile kapatılır. 5 dakika fare/klavye kullanılmazsa ya da sayfa yenilenince kendiliğinden kapanır (son 60 saniye düğmede sayılır).
 - Kilit sunucuda da uygulanır: şifre girilmeden bu ekranların verisi ağdaki başka bir cihazdan da okunamaz. 5 hatalı denemeden sonra bekleme süresi başlar.
 - Şifre **Ayarlar > Yönetim şifresi**nden değiştirilir. Unutulursa kasa bilgisayarında `data\yonetim.key` dosyası silinir; sonraki tıklamada yeni şifre belirlenir.
+
+## 9b. Kampanyalar (süre hediyesi)
+
+**Yönetim > Kampanyalar** ekranında "2 saat oyna 30 dk bizden", "1 saat oyna 15 dk kazan" gibi süre kampanyaları tanımlanır.
+
+- **+ Kampanya ekle:** oynanan süre ve bedava süre (dk) girilir; hazır düğmelerle tek tıkla doldurulabilir. İsteğe bağlı: ad, geçerli bölümler (ör. yalnızca Simülatör), günler (ör. hafta içi), saat aralığı (oturumun başladığı saat, ör. 10:00–16:00) ve tarih aralığı.
+- **Her turda tekrar:** işaretliyse 4 saat oynayana 2 × 30 dk verilir; değilse oturum başına bir kez.
+- **Otomatik uygulanır:** oturum başlatılırken o bölüme, güne ve saate uyan kampanya oturuma eklenir; kartta 🎁 ile görünür. Kasiyer Başlat penceresinde **Kampanyasız** seçerse uygulanmaz. Birden fazla kampanya uyarsa müşteriye en avantajlısı uygulanır.
+- **Süresiz oturum:** her (oyna + bedava) turunun son kısmı bedavadır. 2 saat + 30 dk kampanyasında 2 sa 10 dk oynayan 2 saat, 2 sa 30 dk oynayan 2 saat, 2 sa 40 dk oynayan 2 sa 10 dk öder.
+- **Süreli oturum:** seçilen süre ödenen süredir, bedava süre üstüne eklenir: 2 saat seçilince 2 sa 30 dk açılır, ücreti (ve peşin tutarı) 2 saat olur. **+ Süre** ile eklenen süre de ödenen süreye eklenir, bedava süre yeniden hesaplanır.
+- Kampanya oturum başlarken kopyalanır: sonradan kampanyayı değiştirmek, durdurmak ya da silmek açık oturumları etkilemez.
+- Hesap al ekranında kaç dakikanın bedava verildiği yazar. **Raporlar > Özet**te "Kampanya hediyesi" (toplam bedava süre), Kampanyalar ekranında her kampanyanın son 30 günde kaç hesapta uygulandığı görünür.
 
 ## 10. Gelir-Gider (kâr-zarar)
 
@@ -400,6 +412,7 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 | `data/sunucu.log` | Sunucu mesajları |
 | `src/PlayCafe.cs`, `src/Program.cs` | Kaynak kod (süre/ücret, stok, iCafeCloud, Ödeal, priz kontrolü) |
 | `src/Vault.cs` | Şifre kasası (şifreleme ve kilit) |
+| `src/Campaign.cs` | Süre kampanyaları (oyna X dk, Y dk bedava) |
 | `data/vault.dat` | Şifre kasası kayıtları (şifreli, ilk kullanımda oluşur) |
 | `src/Admin.cs` | Yönetim kilidi (Dashboard, Raporlar, Gelir-Gider, Ayarlar) |
 | `data/yonetim.key` | Yönetim şifresinin özeti (şifrenin kendisi saklanmaz) |

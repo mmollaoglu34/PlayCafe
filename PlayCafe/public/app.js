@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.19-1';
+const APP_VER = '2026.12.20-1';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -29,7 +29,7 @@ function timeOf(ms) {
 }
 
 // Yönetim kilidi durumu (ayrıntı: "Yönetim kilidi" bölümü).
-const ADMIN_VIEWS = ['dash', 'report', 'finance', 'settings'];
+const ADMIN_VIEWS = ['dash', 'report', 'finance', 'campaigns', 'settings'];
 const admin = { token: null, exists: true, idleMs: 5 * 60000, lastActivity: Date.now(), lastPing: 0 };
 
 async function api(route, body) {
@@ -167,7 +167,7 @@ $('#pending').addEventListener('click', (e) => {
 });
 
 // ---------- Yönetim kilidi ----------
-// Dashboard, Raporlar, Gelir-Gider ve Ayarlar "Yönetim" düğmesinin altındadır ve şifreyle açılır.
+// Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar "Yönetim" düğmesinin altındadır ve şifreyle açılır.
 // "Kapat" ile ya da 5 dakika fare/klavye kullanılmazsa kendiliğinden kapanır (sunucu da aynı sürede anahtarı geçersiz sayar).
 
 function renderAdminNav() {
@@ -209,8 +209,8 @@ function openAdminUnlock(goTo) {
       title: setup ? 'Yönetim şifresi belirle' : '🔒 Yönetim',
       render: () => `
         <form id="adminForm" autocomplete="off">
-          ${setup ? `<p class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar bu şifreyle açılacak. En az 4 karakter.</p>`
-            : `<p class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar için şifreyi girin. ${st.idleMinutes || 5} dakika işlem yapılmazsa kendiliğinden kapanır.</p>`}
+          ${setup ? `<p class="muted">Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar bu şifreyle açılacak. En az 4 karakter.</p>`
+            : `<p class="muted">Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar için şifreyi girin. ${st.idleMinutes || 5} dakika işlem yapılmazsa kendiliğinden kapanır.</p>`}
           <div class="field"><span>Şifre</span><input type="password" name="ap1" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
           ${setup ? '<div class="field"><span>Şifre (tekrar)</span><input type="password" name="ap2" autocomplete="new-password"></div>' : ''}
           <div class="footer"><button type="button" data-close>Vazgeç</button><button class="primary" type="submit">${setup ? 'Şifreyi kaydet ve aç' : 'Aç'}</button></div>
@@ -314,6 +314,7 @@ function renderView() {
   else if (view === 'report') loadReport();
   else if (view === 'dash') loadDash();
   else if (view === 'finance') loadFinance();
+  else if (view === 'campaigns') loadCampaigns();
   else if (view === 'stock') loadStock();
   else if (view === 'pcs') loadPcs();
   else if (view === 'settings') loadSettings();
@@ -383,6 +384,7 @@ function stationCard(st, typeLabel) {
           ? `<div class="sub-line">kalan süre</div><div class="sub-line">${dur(s.elapsedMs)} oynandı</div>`
           : '<div class="sub-line">süresiz</div>'}
         <div class="sub-line" title="${esc(rateLabel({ Name: s.rateName, Hourly: s.hourly, Steps: s.steps }))}">${esc(s.rateName)} · ${timeOf(s.startedAt)}</div>
+        ${campaignLine(s)}
         ${s.path.length > 1 ? `<div class="path" title="Hesap birlikte">${s.path.map((p, i) => `<div>${i ? '→' : '⇄'} ${esc(p)}</div>`).join('')}</div>` : ''}
         ${(s.carried || []).length ? `<div class="path" title="Bu hesaba eklenen istasyonlar">${s.carried.map((c) => `<div title="${esc(c.label)} · ${c.minutes} dk · ${fmt(c.timeCost)}">+ ${esc(c.label)} · ${fmtShort(c.timeCost)}</div>`).join('')}</div>` : ''}
       </div>
@@ -672,6 +674,8 @@ function openStart(id) {
           ${chips('min', [30, 60, 90, 120, 180].map((m) => ({ value: m, label: m >= 60 && m % 60 === 0 ? `${m / 60} saat` : `${m} dk` })), f.minutes)}
           <input name="minutes" type="number" min="1" value="${f.minutes}" style="max-width:140px">
         </div>
+        <div class="field" id="campRow" hidden><span>Kampanya</span>${chips('camp', [{ value: 'on', label: 'Uygula' }, { value: 'off', label: 'Kampanyasız' }], 'on')}
+          <div class="campaign-note" id="campHint"></div></div>
         <div class="field" id="preRow" ${f.mode === 'fixed' ? '' : 'hidden'}><span>Peşin ödeme</span>${chips('pre', [{ value: '', label: 'Yok (çıkışta hesap)' }, { value: 'cash', label: 'Peşin · Nakit' }, { value: 'card', label: 'Peşin · Kart' }], '')}</div>
         <div class="field" id="preField" hidden><span>Peşin alınan tutar (TL)</span>
           <input name="prepayAmount" type="number" min="0" step="1" style="max-width:160px">
@@ -694,15 +698,27 @@ function openStart(id) {
       const minutesEl = box.querySelector('[name=minutes]');
       let typed = false;
       amountEl.oninput = () => { typed = true; };
+      // Kampanya varsa (bu bölüm, gün ve saate uyan) otomatik uygulanır; süreli oturumda bedava süre üstüne eklenir.
       const quote = async () => {
         const hint = box.querySelector('#preHint');
-        if (!f.pre) return;
         try {
-          const r = await api('station/quote', { id, rateName: f.rateName, minutes: Number(minutesEl.value) });
-          hint.textContent = `${minutesEl.value} dk ücreti: ${fmt(r.amount)}`;
+          const r = await api('station/quote', { id, rateName: f.rateName, minutes: Number(minutesEl.value) || 60, noCampaign: f.noCampaign === true });
+          const camps = r.campaigns || [];
+          const row = box.querySelector('#campRow');
+          if (camps.length || f.noCampaign) {
+            row.hidden = false;
+            box.querySelector('#campHint').textContent = f.noCampaign ? 'Bu oturuma kampanya uygulanmayacak.'
+              : f.mode === 'fixed'
+                ? (r.bonus ? `🎁 ${r.campaign}: ${minutesEl.value} dk ücretine ${r.total} dk oynar (+${r.bonus} dk bizden).` : `🎁 ${camps.join(' / ')}: bu sürede bedava süre yok.`)
+                : `🎁 ${camps.join(' / ')} · hesapta otomatik düşülür.`;
+          } else row.hidden = true;
+          if (!f.pre) return;
+          hint.textContent = `${minutesEl.value} dk ücreti: ${fmt(r.amount)}${r.bonus ? ` (${r.total} dk oynar)` : ''}`;
           if (!typed) amountEl.value = r.amount;
-        } catch (e) { hint.textContent = e.message; }
+        } catch (e) { if (f.pre) hint.textContent = e.message; }
       };
+      bindChips(box, 'camp', (v) => { f.noCampaign = v === 'off'; quote(); });
+      quote();
       bindChips(box, 'pre', (v) => { f.pre = v; box.querySelector('#preField').hidden = !v; quote(); });
       bindChips(box, 'rate', (v) => { f.rateName = v; quote(); });
       // Peşin ödeme yalnızca süreli oturumda: süresiz seçilince peşin kapanır.
@@ -723,7 +739,7 @@ function openStart(id) {
       box.querySelector('#go').onclick = async () => {
         await act('station/start', {
           id, rateName: f.rateName, mode: f.mode, minutes: Number(minutesEl.value),
-          free: !!f.free, note: box.querySelector('[name=note]').value,
+          free: !!f.free, note: box.querySelector('[name=note]').value, noCampaign: f.noCampaign === true,
           prepay: f.free ? '' : (f.pre || ''), prepayAmount: Number(amountEl.value) || 0,
         });
         closeModal();
@@ -829,7 +845,8 @@ function openAddTime(id) {
   openModal({
     title: `${esc(st.name)} · Süre ekle`,
     render: () => `
-      <p class="muted">${st.session.mode === 'fixed' ? `Şu an ${st.session.limitMinutes} dakikalık oturum.` : 'Süresiz oturum. Süre eklenince süreli hale gelir.'}</p>
+      <p class="muted">${st.session.mode === 'fixed' ? `Şu an ${st.session.limitMinutes} dakikalık oturum${st.session.campaignBonus ? ` (${st.session.campaignBonus} dk kampanya hediyesi dahil)` : ''}.` : 'Süresiz oturum. Süre eklenince süreli hale gelir.'}</p>
+      ${(st.session.campaigns || []).length ? `<div class="campaign-note">🎁 ${esc(st.session.campaigns.join(' / '))}: eklenen süre ödenen süreye eklenir, bedava süre kendiliğinden yeniden hesaplanır.</div>` : ''}
       ${chips('add', [15, 30, 60, 90, 120].map((m) => ({ value: m, label: `+${m} dk` })), 0)}
       <div class="field"><span>veya dakika (eksi değer süreyi azaltır)</span><input name="minutes" type="number" style="max-width:160px"></div>
       <div class="footer"><button data-close>Vazgeç</button><button class="primary" id="go">Ekle</button></div>`,
@@ -941,14 +958,14 @@ async function openMarkPaid(id) {
   const s = st.session;
   if (!s) return;
   let quote = 0;
-  try { quote = (await api('station/quote', { id, rateName: s.rateName, minutes: s.limitMinutes })).amount || 0; }
+  try { quote = (await api('station/quote', { id, rateName: s.rateName, minutes: s.limitMinutes, session: true })).amount || 0; }
   catch (e) { quote = s.timeCost || 0; }
   const suggested = Math.max(0, Math.round((quote + (s.itemsTotal || 0) - (s.prepaid || 0)) * 100) / 100);
   openModal({
     title: `${esc(st.name)} · Ücret alındı`,
     render: () => `
       <div class="breakdown notice">
-        <span>Süre ücreti (${s.limitMinutes} dk, ${esc(s.rateName)})</span><b>${fmtShort(quote)}</b>
+        <span>Süre ücreti (${s.limitMinutes} dk${s.campaignBonus ? `, ${s.campaignBonus} dk bedava` : ''}, ${esc(s.rateName)})</span><b>${fmtShort(quote)}</b>
         ${s.itemsTotal ? `<span>Ürünler</span><b>${fmtShort(s.itemsTotal)}</b>` : ''}
         ${s.prepaid ? `<span>Daha önce alınan</span><b>−${fmtShort(s.prepaid)}</b>` : ''}
       </div>
@@ -1153,7 +1170,8 @@ function checkoutPreview(req) {
     const parts = s.parts.length > 1
       ? s.parts.map((p) => `${esc(p.station || '')} ${esc(p.rateName)} ${Math.ceil(p.ms / 60000)} dk`).join(' + ')
       : `${dur(s.elapsedMs)} oynandı (${esc(s.rateName)})`;
-    return { label: s.path.length > 1 ? s.path.join(' → ') : station(req.id).name, time: s.timeCost, items: s.itemsTotal, note: parts, prepaid: s.prepaid || 0 };
+    return { label: s.path.length > 1 ? s.path.join(' → ') : station(req.id).name, time: s.timeCost, items: s.itemsTotal, note: parts, prepaid: s.prepaid || 0,
+      campaign: s.campaignFree ? `🎁 ${(s.campaigns || []).join(' / ')}: ${s.campaignFree} dk bedava (ücrete dahil edilmedi)` : '' };
   }
   if (req.target === 'tab') {
     const t = state.tabs.find((x) => x.id === req.id);
@@ -1201,6 +1219,7 @@ function openCheckout(req) {
       const total = totalOf();
       return `
         <div class="muted">${esc(p.label)} · ${p.note}</div>
+        ${p.campaign ? `<div class="campaign-note">${esc(p.campaign)}</div>` : ''}
         <div class="breakdown notice">
           ${p.time ? `<span>Süre ücreti</span><b>${fmtShort(p.time)}</b>` : ''}
           <span>Ürünler${canAdd ? ' <button id="addItems" title="Hesabı kapatmadan önce ürün ekle">+ Ürün ekle</button>' : ''}</span><b>${fmtShort(p.items)}</b>
@@ -2002,6 +2021,7 @@ async function loadReport() {
       ${revenueTiles(r)}
       <div class="tile"><span>Ürün maliyeti</span><b>${fmt(r.itemsCost)}</b></div>
       <div class="tile"><span>İndirim</span><b>${fmt(r.discountApplied)}</b></div>
+      ${r.campaignCount ? `<div class="tile" title="Kampanyayla bedava verilen süre (ciroya girmez)"><span>Kampanya hediyesi</span><b>${durText(r.campaignMinutes)}</b><small class="muted">${r.campaignCount} hesap</small></div>` : ''}
       <div class="tile"><span>İşlem sayısı</span><b>${r.count}</b></div>
       <div class="tile"><span>Peşin alınan</span><b>${fmt(r.prepaid || 0)}</b></div>
       <div class="tile"><span>Peşin iade</span><b>${fmt(r.refunds || 0)}</b></div>
@@ -3440,6 +3460,134 @@ $('#view').addEventListener('click', async (e) => {
   }
 });
 
+// ---------- Kampanyalar ----------
+// "2 saat oyna 30 dk bizden" gibi süre kampanyaları. Oturum başlarken uyan kampanya otomatik eklenir;
+// hesapta bedava dakikalar süre ücretinden düşülür, süreli oturumda bedava süre limite eklenir.
+
+const campState = { data: null };
+const DAY_NAMES = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const durText = (m) => (m >= 60 && m % 60 === 0 ? `${m / 60} saat` : m > 60 ? `${Math.floor(m / 60)} saat ${m % 60} dk` : `${m} dk`);
+const campaignTitle = (c) => c.Name || `${durText(c.PlayMinutes)} oyna ${durText(c.FreeMinutes)} bizden`;
+
+function campaignLine(s) {
+  if (s.free || !(s.campaigns || []).length) return '';
+  const info = s.campaignFree ? `${s.campaignFree} dk bedava` : s.campaignBonus ? `+${s.campaignBonus} dk hediye` : 'kampanya';
+  return `<div class="sub-line campaign-tag" title="${esc(s.campaigns.join(' / '))}">🎁 ${esc(info)}</div>`;
+}
+
+function campaignWhen(c, types) {
+  const parts = [];
+  parts.push(c.Types && c.Types.length ? c.Types.map((k) => (types.find((t) => t.key === k) || { name: '?' }).name).join(', ') : 'Tüm bölümler');
+  parts.push(c.Days && c.Days.length ? DAY_ORDER.filter((d) => c.Days.includes(d)).map((d) => DAY_NAMES[d]).join(' ') : 'Her gün');
+  if (c.FromHour !== c.ToHour) parts.push(`${String(c.FromHour).padStart(2, '0')}:00–${String(c.ToHour).padStart(2, '0')}:00 arası başlayan`);
+  if (c.DateFrom || c.DateTo) parts.push(`${c.DateFrom ? fmtDay(c.DateFrom) : '…'} – ${c.DateTo ? fmtDay(c.DateTo) : '…'}`);
+  parts.push(c.Repeat ? 'her turda tekrar' : 'oturum başına bir kez');
+  return parts.join(' · ');
+}
+const fmtDay = (d) => new Date(d + 'T00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' });
+
+async function loadCampaigns() {
+  try { campState.data = await api('campaigns'); } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (view === 'campaigns') renderCampaigns();
+}
+
+function renderCampaigns() {
+  const el = $('#view');
+  const { list, usage, types } = campState.data;
+  el.innerHTML = `
+    <div class="row"><h2>Kampanyalar</h2><span class="spacer" style="flex:1"></span><button class="primary" id="addCampaign">+ Kampanya ekle</button></div>
+    <p class="muted">Oturum başlatılırken bölüme, güne ve saate uyan kampanya otomatik eklenir. Hesapta bedava dakikalar süre ücretinden düşülür; birden fazla kampanya uyarsa müşteriye en avantajlısı uygulanır. Süreli oturumda bedava süre limite eklenir (2 saat seçilince 2 saat 30 dk açılır, ücreti 2 saat). Kasiyer başlatırken "Kampanyasız" seçebilir.</p>
+    ${list.length ? `<div class="campaign-list">${list.map((c) => {
+      const u = usage[c.Id];
+      return `<div class="section campaign-card ${c.Active ? '' : 'off'}">
+        <div class="row"><b class="campaign-name">🎁 ${esc(campaignTitle(c))}</b><span class="badge">${c.Active ? 'Açık' : 'Kapalı'}</span></div>
+        <div>${durText(c.PlayMinutes)} oynayana <b>${durText(c.FreeMinutes)} bedava</b></div>
+        <div class="muted small">${esc(campaignWhen(c, types))}</div>
+        <div class="muted small">Son 30 gün: ${u ? `${u.count} hesapta uygulandı, toplam ${durText(u.minutes)} bedava verildi` : 'henüz uygulanmadı'}</div>
+        <div class="row"><button data-camp-toggle="${c.Id}">${c.Active ? 'Durdur' : 'Başlat'}</button>
+          <button data-camp-edit="${c.Id}">Düzenle</button><span style="flex:1"></span>
+          <button class="danger" data-camp-del="${c.Id}">Sil</button></div>
+      </div>`;
+    }).join('')}</div>` : '<div class="empty">Henüz kampanya yok. <b>+ Kampanya ekle</b> ile başlayın (ör. 2 saat oyna 30 dk bizden).</div>'}`;
+  $('#addCampaign').onclick = () => openCampaign(null);
+  el.querySelectorAll('[data-camp-edit]').forEach((b) => { b.onclick = () => openCampaign(list.find((c) => c.Id === b.dataset.campEdit)); });
+  el.querySelectorAll('[data-camp-toggle]').forEach((b) => {
+    b.onclick = async () => {
+      const c = list.find((x) => x.Id === b.dataset.campToggle);
+      try { await api('campaigns/save', { ...campBody(c), active: !c.Active }); toast(c.Active ? 'Kampanya durduruldu' : 'Kampanya başladı'); loadCampaigns(); } catch (e) { toast(e.message, true); }
+    };
+  });
+  el.querySelectorAll('[data-camp-del]').forEach((b) => {
+    b.onclick = async () => {
+      const c = list.find((x) => x.Id === b.dataset.campDel);
+      if (!c || !(await ask(`"${campaignTitle(c)}" kampanyası silinsin mi? Açık oturumlardaki kampanya hesap kapanana kadar geçerli kalır.`, { ok: 'Sil' }))) return;
+      try { await api('campaigns/delete', { id: c.Id }); toast('Kampanya silindi'); loadCampaigns(); } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+const campBody = (c) => ({
+  id: c.Id || '', name: c.Name || '', playMinutes: c.PlayMinutes, freeMinutes: c.FreeMinutes, repeat: !!c.Repeat, active: c.Active !== false,
+  types: c.Types || [], days: c.Days || [], fromHour: c.FromHour || 0, toHour: c.ToHour || 0, dateFrom: c.DateFrom || '', dateTo: c.DateTo || '',
+});
+
+function openCampaign(c) {
+  const types = campState.data.types;
+  const f = c ? { ...c, Types: [...(c.Types || [])], Days: [...(c.Days || [])] }
+    : { Name: '', PlayMinutes: 120, FreeMinutes: 30, Repeat: true, Active: true, Types: [], Days: [], FromHour: 0, ToHour: 0, DateFrom: '', DateTo: '' };
+  const presets = [[60, 15], [120, 30], [180, 60]];
+  const hourOpts = (sel) => Array.from({ length: 25 }, (_, h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
+  openModal({
+    title: c ? 'Kampanyayı düzenle' : 'Kampanya ekle',
+    render: () => `
+      <div class="field"><span>Hazır</span><div class="chips">${presets.map(([p, fr]) => `<button type="button" data-preset="${p}:${fr}">${durText(p)} oyna ${durText(fr)} bizden</button>`).join('')}</div></div>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+        <label class="field"><span>Oynanan süre (dk)</span><input name="play" type="number" min="1" value="${f.PlayMinutes}" style="max-width:120px"></label>
+        <label class="field"><span>Bedava süre (dk)</span><input name="free" type="number" min="1" value="${f.FreeMinutes}" style="max-width:120px"></label>
+        <label class="field" style="flex:1;min-width:200px"><span>Ad (boş bırakılırsa otomatik)</span><input name="cname" maxlength="60" value="${esc(f.Name || '')}" placeholder="ör. Hafta içi happy hour"></label>
+      </div>
+      <div class="campaign-note" id="campPreview"></div>
+      <label class="check"><input type="checkbox" id="cRepeat" ${f.Repeat ? 'checked' : ''}> Her turda tekrar etsin (ör. 4 saat oynayana 2 × bedava süre)</label>
+      <div class="field"><span>Geçerli bölümler (hiçbiri seçilmezse tümü)</span><div class="check-row">${types.map((t) => `<label class="check"><input type="checkbox" data-ctype="${esc(t.key)}" ${f.Types.includes(t.key) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('')}</div></div>
+      <div class="field"><span>Günler (hiçbiri seçilmezse her gün)</span><div class="check-row">${DAY_ORDER.map((d) => `<label class="check"><input type="checkbox" data-cday="${d}" ${f.Days.includes(d) ? 'checked' : ''}> ${DAY_NAMES[d]}</label>`).join('')}</div></div>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+        <label class="field"><span>Başlangıç saati</span><select id="cFrom" style="max-width:110px">${hourOpts(f.FromHour || 0)}</select></label>
+        <label class="field"><span>Bitiş saati</span><select id="cTo" style="max-width:110px">${hourOpts(f.ToHour || 0)}</select></label>
+        <label class="field"><span>İlk gün (isteğe bağlı)</span><input name="dfrom" type="date" value="${f.DateFrom || ''}" style="max-width:170px"></label>
+        <label class="field"><span>Son gün (isteğe bağlı)</span><input name="dto" type="date" value="${f.DateTo || ''}" style="max-width:170px"></label>
+      </div>
+      <p class="muted small">Saat aralığı oturumun başladığı saate bakar; ikisi aynıysa tüm gün geçerlidir. 22:00–02:00 gibi gece yarısını geçebilir.</p>
+      <label class="check"><input type="checkbox" id="cActive" ${f.Active ? 'checked' : ''}> Kampanya açık</label>
+      <div class="footer"><button data-close>Vazgeç</button><button class="primary big" id="go">Kaydet</button></div>`,
+    bind: (box) => {
+      const play = box.querySelector('[name=play]'), free = box.querySelector('[name=free]');
+      const preview = () => {
+        const p = Number(play.value) || 0, fr = Number(free.value) || 0;
+        const rep = box.querySelector('#cRepeat').checked;
+        box.querySelector('#campPreview').textContent = p > 0 && fr > 0
+          ? `Örnek: ${durText(p)} süreli açılan oturum ${durText(p + fr)} oynar, ücreti ${durText(p)}. Süresiz oturumda ${durText(p + fr)} oynayan ${durText(p)} öder${rep ? `; ${durText(2 * (p + fr))} oynayan ${durText(2 * p)} öder` : ''}.`
+          : '';
+      };
+      box.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => { const [p, fr] = b.dataset.preset.split(':'); play.value = p; free.value = fr; preview(); }; });
+      play.oninput = preview; free.oninput = preview; box.querySelector('#cRepeat').onchange = preview;
+      preview();
+      box.querySelector('#go').onclick = async () => {
+        const body = {
+          id: f.Id || '', name: box.querySelector('[name=cname]').value.trim(),
+          playMinutes: Number(play.value) || 0, freeMinutes: Number(free.value) || 0,
+          repeat: box.querySelector('#cRepeat').checked, active: box.querySelector('#cActive').checked,
+          types: [...box.querySelectorAll('[data-ctype]:checked')].map((x) => x.dataset.ctype),
+          days: [...box.querySelectorAll('[data-cday]:checked')].map((x) => Number(x.dataset.cday)),
+          fromHour: Number(box.querySelector('#cFrom').value), toHour: Number(box.querySelector('#cTo').value),
+          dateFrom: box.querySelector('[name=dfrom]').value, dateTo: box.querySelector('[name=dto]').value,
+        };
+        try { await api('campaigns/save', body); toast('Kampanya kaydedildi'); closeModal(); loadCampaigns(); } catch (e) { toast(e.message, true); }
+      };
+    },
+  });
+}
+
 // ---------- Ayarlar ----------
 
 let cfg = null;
@@ -3518,7 +3666,7 @@ function renderSettings() {
   $('#view').innerHTML = `
     <div class="section"><h2>Yönetim şifresi</h2>
       <div class="row"><button id="adminChange">Yönetim şifresini değiştir</button>
-        <span class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar bu şifreyle açılır; 5 dakika işlem yapılmazsa kapanır. Şifre unutulursa kasa bilgisayarında data\\yonetim.key dosyası silinir, sonraki açılışta yeni şifre belirlenir.</span></div>
+        <span class="muted">Dashboard, Raporlar, Gelir-Gider, Kampanyalar ve Ayarlar bu şifreyle açılır; 5 dakika işlem yapılmazsa kapanır. Şifre unutulursa kasa bilgisayarında data\\yonetim.key dosyası silinir, sonraki açılışta yeni şifre belirlenir.</span></div>
     </div>
     <div class="section"><h2>Logo</h2>
       <div class="row">

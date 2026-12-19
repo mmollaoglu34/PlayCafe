@@ -383,7 +383,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.18-3";
+        const string AppVersion = "2026.12.19-1";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -1516,6 +1516,26 @@ namespace PlayCafe
                     WriteJson(ctx.Response, 200, UpdateApi(path.Substring(16), ReadBody(ctx.Request)));
                     return;
                 }
+                if (path.StartsWith("/api/admin/"))
+                {
+                    // Yönetim kilidi (Dashboard, Raporlar, Gelir-Gider, Ayarlar): yalnızca bu uygulamanın sayfasından, POST ile.
+                    string aorigin = ctx.Request.Headers["Origin"];
+                    bool asame = string.IsNullOrEmpty(aorigin)
+                        || string.Equals(aorigin.TrimEnd('/'), ctx.Request.Url.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+                    if (!asame || ctx.Request.HttpMethod != "POST")
+                    {
+                        WriteJson(ctx.Response, 403, new Dictionary<string, object> { { "error", "İzin verilmedi." } });
+                        return;
+                    }
+                    object aresult = AdminLock.Api(path.Substring(11), ReadBody(ctx.Request), ctx.Request.Headers["X-Admin-Token"]);
+                    WriteJson(ctx.Response, 200, aresult ?? new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
+                if (path.StartsWith("/api/") && AdminLock.IsProtected(path.Substring(5)) && !AdminLock.Allowed(ctx.Request.Headers["X-Admin-Token"]))
+                {
+                    WriteJson(ctx.Response, 401, new Dictionary<string, object> { { "error", "Yönetim kilitli. Yönetim düğmesinden şifreyi girin." }, { "adminLocked", true } });
+                    return;
+                }
                 if (path.StartsWith("/api/"))
                 {
                     var body = ReadBody(ctx.Request);
@@ -1929,6 +1949,28 @@ namespace PlayCafe
                         if (PrepaidTotal(s) > 0) throw new UserError("Peşin ödenen oturum süresiz yapılamaz; süre ekleyin.");
                         s.Mode = "open";
                         if (s.Expired) { s.Expired = false; StartClock(s, now); actions.Add(delegate { DeviceResume(st); }); }
+                        break;
+                    }
+
+                case "station/backdate":
+                    {
+                        // Cihaz geç başlatıldıysa başlangıç, müşterinin geldiği saate çekilir (eksi dakika: ileri alınır).
+                        // Ücret tarifeyle yeniden hesaplanır; süreli oturumda kalan süre de buna göre azalır.
+                        var st = FindStation(S(b, "id"));
+                        var s = ActiveSession(st);
+                        if (s.Free) throw new UserError("Ücretsiz oturumda başlangıç değiştirilmez; önce ücretliye çevirin.");
+                        int minutes = I(b, "minutes", 0);
+                        if (minutes == 0) throw new UserError("Kaç dakika önce başladığını girin.");
+                        if (minutes > 600) throw new UserError("En fazla 10 saat geriye alınabilir.");
+                        if (s.Segments.Count == 0) throw new UserError("Oturumun süresi yok.");
+                        var first = s.Segments[0];
+                        long newStart = first.Start - minutes * 60000L;
+                        long firstEnd = first.End > 0 ? first.End : now;
+                        if (newStart >= firstEnd - 60000L) throw new UserError("Başlangıç bu kadar ileri alınamaz.");
+                        first.Start = newStart;
+                        s.StartedAt -= minutes * 60000L;
+                        Log(string.Format("{0}: başlangıç {1} dk {2} alındı ({3})", st.Name, Math.Abs(minutes), minutes > 0 ? "geriye" : "ileri",
+                            DateTimeOffset.FromUnixTimeMilliseconds(s.StartedAt).ToLocalTime().ToString("HH:mm")));
                         break;
                     }
 
@@ -2628,6 +2670,15 @@ namespace PlayCafe
                 sale.Label = "Tezgah satışı";
             }
 
+            // Müşteri hesaptan fazla verdiyse (üstü kalsın) ya da elle eklenen tutar: "Ek tutar" satırı olarak ciroya girer.
+            decimal extra = Math.Round(D(b, "extra", 0), 2);
+            if (extra < 0) throw new UserError("Ek tutar eksi olamaz; indirim alanını kullanın.");
+            if (extra > 0)
+            {
+                string extraNote = (S(b, "extraNote") ?? "").Trim();
+                sale.Items = sale.Items.ToList();
+                sale.Items.Add(CustomLine(extraNote == "" ? "Fazla ödeme (üstü kalsın)" : extraNote, extra));
+            }
             sale.ItemsTotal = ItemsTotal(sale.Items);
             sale.ItemsCost = sale.Items.Sum(i => i.Cost * i.Qty);
             decimal gross = Math.Max(0, sale.TimeCost + sale.ItemsTotal - sale.Discount);
@@ -2894,7 +2945,7 @@ namespace PlayCafe
             var staff = Db.StockMoves
                 .Where(m => m.Kind == "staff" && inRange(m.At))
                 .OrderByDescending(m => m.At).ToList();
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "day", day }, { "from", from }, { "to", to },
                 { "staff", staff },
@@ -2917,6 +2968,8 @@ namespace PlayCafe
                 { "itemsCost", list.Sum(s => s.ItemsCost) },
                 { "discount", list.Sum(s => s.Discount) },
             };
+            AddAll(result, Breakdown(list));
+            return result;
         }
 
         // ---------- Bilgisayar yönetimi (iCafe paneli yerine) ----------

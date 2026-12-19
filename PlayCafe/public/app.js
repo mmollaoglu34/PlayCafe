@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.18-3';
+const APP_VER = '2026.12.19-1';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -28,12 +28,19 @@ function timeOf(ms) {
   return new Date(ms).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 }
 
+// Yönetim kilidi durumu (ayrıntı: "Yönetim kilidi" bölümü).
+const ADMIN_VIEWS = ['dash', 'report', 'finance', 'settings'];
+const admin = { token: null, exists: true, idleMs: 5 * 60000, lastActivity: Date.now(), lastPing: 0 };
+
 async function api(route, body) {
   const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // Şifre kasası anahtarı yalnızca bellekte tutulur (sayfa yenilenince kasa yeniden kilitlenir).
   if (route.startsWith('vault/') && vaultState.token) opts.headers['X-Vault-Token'] = vaultState.token;
+  // Yönetim anahtarı da yalnızca bellekte: sayfa yenilenince yönetim kapanır.
+  if (admin.token) { opts.headers = opts.headers || {}; opts.headers['X-Admin-Token'] = admin.token; }
   const res = await fetch('/api/' + route, opts);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.adminLocked) lockAdmin(admin.token ? 'Yönetim süresi doldu, yeniden şifre girin.' : '');
   if (!res.ok) throw new Error(data.error || 'Sunucu hatası');
   return data;
 }
@@ -159,14 +166,130 @@ $('#pending').addEventListener('click', (e) => {
   if (b) openPayment(b.dataset.pay);
 });
 
+// ---------- Yönetim kilidi ----------
+// Dashboard, Raporlar, Gelir-Gider ve Ayarlar "Yönetim" düğmesinin altındadır ve şifreyle açılır.
+// "Kapat" ile ya da 5 dakika fare/klavye kullanılmazsa kendiliğinden kapanır (sunucu da aynı sürede anahtarı geçersiz sayar).
+
+function renderAdminNav() {
+  const open = !!admin.token;
+  $('#adminGroup').hidden = !open;
+  $('#adminBtn').hidden = open;
+}
+
+function lockAdmin(message) {
+  const had = !!admin.token;
+  if (had) fetch('/api/admin/lock', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': admin.token }, body: '{}' }).catch(() => {});
+  admin.token = null;
+  renderAdminNav();
+  if (ADMIN_VIEWS.includes(view)) {
+    if (modal) closeModal();
+    view = 'stations';
+    document.querySelectorAll('#nav button[data-view]').forEach((x) => x.classList.toggle('active', x.dataset.view === 'stations'));
+    renderView();
+  }
+  if (had && message) toast(message);
+}
+
+async function adminCall(route, body = {}) {
+  const res = await fetch('/api/admin/' + route, {
+    method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, admin.token ? { 'X-Admin-Token': admin.token } : {}), body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Sunucu hatası');
+  return data;
+}
+
+function openAdminUnlock(goTo) {
+  adminCall('status').then((st) => {
+    admin.exists = st.exists;
+    admin.idleMs = (st.idleMinutes || 5) * 60000;
+    if (st.unlocked) { renderAdminNav(); if (goTo) showView(goTo); return; }
+    const setup = !st.exists;
+    openModal({
+      title: setup ? 'Yönetim şifresi belirle' : '🔒 Yönetim',
+      render: () => `
+        <form id="adminForm" autocomplete="off">
+          ${setup ? `<p class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar bu şifreyle açılacak. En az 4 karakter.</p>`
+            : `<p class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar için şifreyi girin. ${st.idleMinutes || 5} dakika işlem yapılmazsa kendiliğinden kapanır.</p>`}
+          <div class="field"><span>Şifre</span><input type="password" name="ap1" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
+          ${setup ? '<div class="field"><span>Şifre (tekrar)</span><input type="password" name="ap2" autocomplete="new-password"></div>' : ''}
+          <div class="footer"><button type="button" data-close>Vazgeç</button><button class="primary" type="submit">${setup ? 'Şifreyi kaydet ve aç' : 'Aç'}</button></div>
+        </form>`,
+      bind: (box) => {
+        const f = box.querySelector('#adminForm');
+        setTimeout(() => f.ap1.focus(), 0);
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          if (setup && f.ap1.value !== f.ap2.value) { toast('Şifreler aynı değil', true); return; }
+          try {
+            const r = await adminCall(setup ? 'setup' : 'unlock', { password: f.ap1.value });
+            admin.token = r.token;
+            admin.lastActivity = admin.lastPing = Date.now();
+            closeModal();
+            renderAdminNav();
+            showView(goTo || 'dash');
+          } catch (err) { toast(err.message, true); f.ap1.select(); }
+        };
+      },
+    });
+  }).catch((e) => toast(e.message, true));
+}
+
+function openAdminChange() {
+  openModal({
+    title: 'Yönetim şifresini değiştir',
+    render: () => `
+      <form id="ac" autocomplete="off">
+        <div class="field"><span>Mevcut şifre</span><input type="password" name="old" autocomplete="current-password"></div>
+        <div class="field"><span>Yeni şifre (en az 4 karakter)</span><input type="password" name="p1" autocomplete="new-password"></div>
+        <div class="field"><span>Yeni şifre (tekrar)</span><input type="password" name="p2" autocomplete="new-password"></div>
+        <div class="footer"><button type="button" data-close>Vazgeç</button><button class="primary" type="submit">Değiştir</button></div>
+      </form>`,
+    bind: (box) => {
+      const f = box.querySelector('#ac');
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        if (f.p1.value !== f.p2.value) { toast('Yeni şifreler aynı değil', true); return; }
+        try { const r = await adminCall('change', { old: f.old.value, new: f.p1.value }); admin.token = r.token; closeModal(); toast('Yönetim şifresi değiştirildi'); }
+        catch (err) { toast(err.message, true); }
+      };
+    },
+  });
+}
+
+$('#adminBtn').addEventListener('click', () => openAdminUnlock());
+$('#adminLockBtn').addEventListener('click', () => lockAdmin('Yönetim kapatıldı'));
+
+// Fare, klavye veya dokunma: yönetim açık kalır; sunucuya en çok dakikada bir "hâlâ buradayım" denir.
+['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => {
+  admin.lastActivity = Date.now();
+  if (admin.token && Date.now() - admin.lastPing > 60000) {
+    admin.lastPing = Date.now();
+    adminCall('status').then((st) => { if (!st.unlocked) lockAdmin('Yönetim süresi doldu, yeniden şifre girin.'); }).catch(() => {});
+  }
+}, { passive: true, capture: true }));
+
+setInterval(() => {
+  if (!admin.token) return;
+  const left = admin.idleMs - (Date.now() - admin.lastActivity);
+  if (left <= 0) { lockAdmin(`Yönetim ${Math.round(admin.idleMs / 60000)} dakika işlem yapılmadığı için kapandı.`); return; }
+  const sec = Math.ceil(left / 1000);
+  $('#adminLeft').textContent = sec <= 60 ? `${sec} sn` : '';
+}, 1000);
+
+function showView(v) {
+  if (view === 'vault' && v !== 'vault') vaultState.shown = {};
+  view = v;
+  document.querySelectorAll('#nav button[data-view]').forEach((x) => x.classList.toggle('active', x.dataset.view === v));
+  renderView();
+}
+
 $('#nav').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-view]');
   if (!b) return;
+  if (ADMIN_VIEWS.includes(b.dataset.view) && !admin.token) { openAdminUnlock(b.dataset.view); return; }
   // Şifreler ekranından çıkınca açıkta gösterilen şifreler gizlenir.
-  if (view === 'vault' && b.dataset.view !== 'vault') vaultState.shown = {};
-  view = b.dataset.view;
-  document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('active', x === b));
-  renderView();
+  showView(b.dataset.view);
 });
 
 function renderView() {
@@ -757,6 +880,13 @@ function openMore(id) {
       <h3>Tarife değiştir</h3>
       ${chips('rate', rateOptions(st).map((r) => ({ value: r.Name, label: rateLabel(r) })), s.rateName)}
       <p class="muted">Yeni tarife şu andan itibaren geçerli olur, önceki süre eski tarifeden hesaplanır.</p>
+      ${s.free ? '' : `<h3>Başlangıç saati <span class="muted">(şu an ${timeOf(s.startedAt)})</span></h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="muted">Cihaz geç açıldıysa:</span>
+        ${[5, 10, 15, 30].map((m) => `<button data-back="${m}">${m} dk önce başlat</button>`).join('')}
+        <input name="backTime" type="time" value="${timeOf(s.startedAt)}" style="max-width:120px" title="Müşterinin geldiği saat"><button id="backSet">Bu saate çek</button>
+      </div>
+      <p class="muted">Ücret, müşterinin geldiği saatten tarifeyle yeniden hesaplanır${s.mode === 'fixed' ? '; kalan süre de o kadar azalır' : ''}.</p>`}
       <h3>Başka istasyona geç</h3>
       <button id="switch" ${free.length ? '' : 'disabled'}>⇄ Hesap kapatmadan başka istasyona geç</button>
       ${s.mode === 'fixed' && !s.prepaid ? '<h3>Süre</h3><button id="open">Süresiz yap (çıkışta hesap)</button>' : ''}
@@ -773,6 +903,22 @@ function openMore(id) {
       const toPaid = box.querySelector('#toPaid');
       if (toPaid) toPaid.onclick = () => openToPaid(id);
       box.querySelector('#switch').onclick = () => openSwitch(id);
+      const backdate = async (minutes) => {
+        if (!minutes) return;
+        await act('station/backdate', { id, minutes }, `${st.name}: başlangıç ${Math.abs(minutes)} dk ${minutes > 0 ? 'geriye' : 'ileri'} alındı`); closeModal();
+      };
+      box.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => backdate(Number(b.dataset.back)); });
+      const backSet = box.querySelector('#backSet');
+      if (backSet) backSet.onclick = () => {
+        const v = box.querySelector('[name=backTime]').value;
+        if (!v) return;
+        const [h, m] = v.split(':').map(Number);
+        const cur = new Date(s.startedAt);
+        const t = new Date(s.startedAt); t.setHours(h, m, cur.getSeconds(), cur.getMilliseconds());
+        // Gece yarısını geçen oturum: girilen saat başlangıçtan çok sonraysa önceki güne aittir.
+        if (t.getTime() - s.startedAt > 12 * 3600000) t.setDate(t.getDate() - 1);
+        backdate(Math.round((s.startedAt - t.getTime()) / 60000));
+      };
       const open = box.querySelector('#open');
       if (open) open.onclick = async () => { await act('station/open', { id }); closeModal(); };
       const prepay = async (method) => {
@@ -1040,17 +1186,17 @@ function bindSplit(box, onChange) {
 
 function openCheckout(req) {
   // Tutar ekran açıldığı anda sabitlenir (süre o an durur); indirim girilip silinse de toplam zıplamaz.
-  const f = { method: 'card', discount: 0, cash: 0 };
+  const f = { method: 'card', discount: 0, cash: 0, extra: 0, extraNote: '' };
   const p = checkoutPreview(req);
   const at = state.now || 0;
   const money2 = (n) => Math.round(n * 100) / 100;
-  const totalOf = () => money2(Math.max(0, money2(Math.max(0, p.time + p.items - f.discount)) - (p.prepaid || 0)));
+  const totalOf = () => money2(Math.max(0, money2(Math.max(0, p.time + p.items + f.extra - f.discount)) - (p.prepaid || 0)));
   // İstasyon ve adisyonda hesap ekranından ürün eklenebilir; dönünce tutar yeniden hesaplanır.
   const canAdd = req.target === 'station' || req.target === 'tab';
   openModal({
     title: 'Hesap al',
     render: () => {
-      const gross = money2(Math.max(0, p.time + p.items - f.discount));
+      const gross = money2(Math.max(0, p.time + p.items + f.extra - f.discount));
       const prepaid = p.prepaid || 0;
       const total = totalOf();
       return `
@@ -1058,6 +1204,7 @@ function openCheckout(req) {
         <div class="breakdown notice">
           ${p.time ? `<span>Süre ücreti</span><b>${fmtShort(p.time)}</b>` : ''}
           <span>Ürünler${canAdd ? ' <button id="addItems" title="Hesabı kapatmadan önce ürün ekle">+ Ürün ekle</button>' : ''}</span><b>${fmtShort(p.items)}</b>
+          ${f.extra ? `<span>${esc(f.extraNote || 'Fazla ödeme (üstü kalsın)')}</span><b>+${fmtShort(f.extra)}</b>` : ''}
           ${f.discount ? `<span>İndirim</span><b>−${fmtShort(f.discount)}</b>` : ''}
           ${prepaid ? `<span>Peşin ödendi</span><b>−${fmtShort(prepaid)}</b>` : ''}
         </div>
@@ -1065,7 +1212,11 @@ function openCheckout(req) {
         ${prepaid && total === 0 ? `<div class="notice">Peşin ödeme hesabı karşılıyor, ek ödeme alınmayacak.${prepaid > gross ? ` Peşin ödeme ${fmt(prepaid - gross)} fazla.` : ''}</div>` : ''}
         <div class="field"><span>Ödeme şekli</span>${chips('method', total > 0 ? METHOD_OPTIONS : METHOD_OPTIONS.slice(0, 2), f.method)}</div>
         ${f.method === 'mixed' ? splitFields(f.cash, total) : ''}
-        <div class="field"><span>İndirim (TL)</span><input name="discount" type="number" min="0" step="1" value="${f.discount || ''}" style="max-width:160px"></div>
+        <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+          <div class="field"><span>İndirim (TL)</span><input name="discount" type="number" min="0" step="1" value="${f.discount || ''}" style="max-width:140px"></div>
+          <div class="field" title="Müşteri fazla verdi ve üstünü istemedi, ya da hesaba elle tutar eklenecek. Ciroya 'Ek tutar' olarak girer."><span>Fazla ödeme / ek tutar (TL)</span><input name="extra" type="number" min="0" step="1" value="${f.extra || ''}" style="max-width:140px"></div>
+          ${f.extra ? `<div class="field"><span>Açıklama</span><input name="extraNote" maxlength="80" value="${esc(f.extraNote)}" placeholder="Fazla ödeme (üstü kalsın)" style="max-width:220px"></div>` : ''}
+        </div>
         <div class="footer"><button data-close>Vazgeç</button><button class="primary big" id="go">Ödemeye geç</button></div>`;
     },
     bind: (box) => {
@@ -1075,13 +1226,18 @@ function openCheckout(req) {
       if (addBtn) addBtn.onclick = () => openItems(req.target, req.id, () => openCheckout(req));
       const d = box.querySelector('[name=discount]');
       d.onchange = () => { f.discount = money2(Math.max(0, Number(d.value) || 0)); renderModal(); };
+      const ex = box.querySelector('[name=extra]');
+      ex.onchange = () => { f.extra = money2(Math.max(0, Number(ex.value) || 0)); renderModal(); };
+      const exNote = box.querySelector('[name=extraNote]');
+      if (exNote) exNote.oninput = () => { f.extraNote = exNote.value; };
       box.querySelector('#go').onclick = async () => {
         f.discount = money2(Math.max(0, Number(d.value) || 0));
+        f.extra = money2(Math.max(0, Number(ex.value) || 0));
         if (f.method === 'mixed') {
           const total = totalOf();
           if (!(f.cash > 0 && f.cash < total)) { toast(`Nakit tutarını girin (0 ile ${fmtShort(total)} arasında; kalanı kartla alınır).`, true); return; }
         }
-        const payment = await act('checkout', { ...req, method: f.method, cash: f.cash || 0, discount: f.discount, at });
+        const payment = await act('checkout', { ...req, method: f.method, cash: f.cash || 0, discount: f.discount, extra: f.extra, extraNote: f.extraNote.trim(), at });
         if (req.target === 'quick') { Object.keys(quickCart).forEach((k) => delete quickCart[k]); quickExtras.length = 0; }
         if (payment.Status === 'done') { closeModal(); toast('Hesap kapandı (peşin ödemeyle)'); return; }
         openPayment(payment.Id);
@@ -1843,18 +1999,17 @@ async function loadReport() {
       <div class="tile"><span>Toplam ciro</span><b>${fmt(r.total)}</b></div>
       <div class="tile"><span>Kredi kartı</span><b>${fmt(r.card)}</b></div>
       <div class="tile"><span>Nakit</span><b>${fmt(r.cash)}</b></div>
-      <div class="tile"><span>Süre geliri</span><b>${fmt(r.timeTotal)}</b></div>
-      <div class="tile"><span>Ürün geliri</span><b>${fmt(r.itemsTotal)}</b></div>
+      ${revenueTiles(r)}
       <div class="tile"><span>Ürün maliyeti</span><b>${fmt(r.itemsCost)}</b></div>
-      <div class="tile"><span>Ürün kârı</span><b>${fmt(r.itemsTotal - r.itemsCost)}</b></div>
-      <div class="tile"><span>İndirim</span><b>${fmt(r.discount)}</b></div>
+      <div class="tile"><span>İndirim</span><b>${fmt(r.discountApplied)}</b></div>
       <div class="tile"><span>İşlem sayısı</span><b>${r.count}</b></div>
       <div class="tile"><span>Peşin alınan</span><b>${fmt(r.prepaid || 0)}</b></div>
       <div class="tile"><span>Peşin iade</span><b>${fmt(r.refunds || 0)}</b></div>
       <div class="tile"><span>İptal edilen oturum</span><b>${cancelled.length}</b></div>
       <div class="tile"><span>Ücretsiz oturum</span><b>${free.length}</b></div>
       <div class="tile"><span>Personel tüketimi (alış)</span><b>${fmt(r.staffCost || 0)}</b></div>
-    </div>`;
+    </div>
+    ${sumCheck(r, r.total)}`;
   } else if (reportTab === 'sales') {
     const rows = r.sales.map((s) => `<tr>
         <td>${when(s.At)}</td><td>${kind[s.Kind] || s.Kind}</td><td>${esc(s.Label)}</td>
@@ -2035,6 +2190,24 @@ function openBillsTile(revenue) {
 // Giderlere göre günlük ciro hedefi (başa baş) ile yapılan cironun karşılaştırması: fark + / − yazılır.
 const plusMinus = (n) => (n >= 0 ? '+' : '−') + fmt(Math.abs(n)).replace('-', '');
 const diffColor = (n) => `color:var(--${n >= 0 ? 'green' : 'red'})`;
+// Cironun parçaları (sunucudaki Breakdown): süre + ürün + ek tutar (indirim düşülmüş) + peşin/iade farkı = ciro.
+const PREPAY_DIFF_HELP = 'Hesabı henüz kapanmamış ya da iptal edilip kasada kalan peşin ödemeler (+), başka gün alınıp bu aralıkta kapanan hesaptan düşülen peşinler (−) ve iadeler (−)';
+function revenueTiles(s) {
+  const disc = s.discountApplied > 0;
+  return `
+      <div class="tile"><span>Süre geliri</span><b>${fmt(s.timeNet)}</b>${disc && s.timeGross !== s.timeNet ? `<small class="muted">indirimsiz ${fmt(s.timeGross)}</small>` : ''}</div>
+      <div class="tile"><span>Ürün geliri</span><b>${fmt(s.itemsNet)}</b><small class="muted">kâr ${fmt(s.itemsNet - s.itemsCost)}${disc && s.itemsGross !== s.itemsNet ? ` · indirimsiz ${fmt(s.itemsGross)}` : ''}</small></div>
+      ${s.extraNet ? `<div class="tile"><span>Ek tutar</span><b>${fmt(s.extraNet)}</b><small class="muted">elle eklenen tutarlar</small></div>` : ''}
+      ${s.prepayDiff ? `<div class="tile" title="${PREPAY_DIFF_HELP}"><span>Peşin / iade farkı</span><b style="${diffColor(s.prepayDiff)}">${plusMinus(s.prepayDiff)}</b><small class="muted">açık/iptal hesap peşini, iade</small></div>` : ''}`;
+}
+// Sağlama satırı: parçaların toplamı ciroya eşit (kuruş farkı olmaz, peşin/iade farkı kalanı tamamlar).
+function sumCheck(s, total) {
+  const parts = [`süre ${fmt(s.timeNet)}`, `ürün ${fmt(s.itemsNet)}`];
+  if (s.extraNet) parts.push(`ek tutar ${fmt(s.extraNet)}`);
+  let line = parts.join(' + ');
+  if (s.prepayDiff) line += ` ${s.prepayDiff >= 0 ? '+' : '−'} peşin/iade farkı ${fmt(Math.abs(s.prepayDiff))}`;
+  return `<div class="sum-check muted small">Sağlama: ${line} = <b>${fmt(total)}</b> toplam ciro${s.discountApplied ? ` · indirim ${fmt(s.discountApplied)} süre ve ürüne orantılı düşüldü` : ''}</div>`;
+}
 function targetSection(r) {
   const s = r.summary;
   if (!s.targetDays) {
@@ -2086,7 +2259,7 @@ async function loadDash() {
   };
   const catColor = stationCatColors();
   const prodColor = productCatColors();
-  const kindColor = { 'İstasyon': PALETTE[0], 'Adisyon': PALETTE[3], 'Tezgah': PALETTE[1], 'Peşin': PALETTE[4] };
+  const kindColor = (name) => (name.startsWith('Peşin') ? PALETTE[4] : { 'İstasyon': PALETTE[0], 'Adisyon': PALETTE[3], 'Tezgah': PALETTE[1] }[name] || OTHER_COLOR);
   const hero = (title, ok, main, sub, none) => `<div class="section"><h3>${title}</h3>${ok ? `<div class="hero-line"><b>${main}</b><span class="muted">${sub}</span></div>` : `<div class="muted">${none}</div>`}</div>`;
   let body = '';
   if (dashTab === 'overview') {
@@ -2094,13 +2267,13 @@ async function loadDash() {
     ${targetSection(r)}
     <div class="tiles">
       <div class="tile"><span>Toplam ciro</span><b>${fmt(s.total)}</b><small class="muted">Kart ${fmt(s.card)} · Nakit ${fmt(s.cash)}</small></div>
-      <div class="tile"><span>Süre geliri</span><b>${fmt(s.timeTotal)}</b></div>
-      <div class="tile"><span>Ürün geliri</span><b>${fmt(s.itemsTotal)}</b><small class="muted">kâr ${fmt(s.itemsTotal - s.itemsCost)}</small></div>
+      ${revenueTiles(s)}
       <div class="tile"><span>Oturum</span><b>${s.sessions}</b><small class="muted">ortalama ${minText(s.avgMinutes)}</small></div>
       <div class="tile"><span>Toplam oynanan</span><b>${minText(s.playMinutes)}</b></div>
       <div class="tile"><span>Ortalama hesap</span><b>${fmt(s.avgTicket)}</b></div>
       ${openBillsTile(s.total)}
     </div>
+    ${sumCheck(s, s.total)}
     <div class="dash-grid">
       ${hero('En çok satılan ürün', topProduct, topProduct && esc(topProduct.name), topProduct && `${topProduct.qty} adet · ${fmt(topProduct.revenue)}`, 'Ürün satışı yok.')}
       ${hero('En çok kullanılan cihaz', topStation, topStation && esc(topStation.name), topStation && `${minText(topStation.minutes)} · ${topStation.sessions} oturum`, 'Oturum yok.')}
@@ -2116,19 +2289,22 @@ async function loadDash() {
         { label: 'Kredi kartı', value: s.card, color: PALETTE[0] },
         { label: 'Nakit', value: s.cash, color: PALETTE[2] }], { title: 'Ödeme yöntemi' })}</div>
       <div class="section"><h3>Gelir dağılımı</h3>${donut([
-        { label: 'Süre', value: s.timeTotal, color: PALETTE[6] },
-        { label: 'Ürün', value: s.itemsTotal, color: PALETTE[1] }], { title: 'Gelir dağılımı', center: fmtShort(s.timeTotal + s.itemsTotal) })}</div>
+        { label: 'Süre', value: s.timeNet, color: PALETTE[6] },
+        { label: 'Ürün', value: s.itemsNet, color: PALETTE[1] },
+        { label: 'Ek tutar', value: s.extraNet, color: PALETTE[3] },
+        { label: 'Peşin / iade farkı', value: s.prepayDiff, color: PALETTE[4], detail: PREPAY_DIFF_HELP }], { title: 'Gelir dağılımı', center: fmtShort(s.total), keepOrder: true })}
+        ${s.prepayDiff < 0 ? `<div class="muted small">Toplam ciroda ${fmt(-s.prepayDiff)} peşin/iade farkı düşüldü (başka gün alınan peşin veya iade).</div>` : ''}</div>
       <div class="section"><h3>Bölümlere göre süre geliri</h3>${donut(r.categories.map((c) => ({
         label: c.name, value: c.revenue, color: catColor(c.name), detail: `${c.sessions} oturum · ${minText(c.minutes)}` })), { title: 'Bölümlere göre süre geliri' })}</div>
       <div class="section"><h3>İşlem türleri</h3>${donut(r.kinds.filter((k) => k.total > 0).map((k) => ({
-        label: k.name, value: k.total, color: kindColor[k.name] || OTHER_COLOR, detail: `${k.count} işlem` })), { title: 'İşlem türleri' })}</div>
+        label: k.name, value: k.total, color: kindColor(k.name), detail: `${k.count} işlem` })), { title: 'İşlem türleri' })}</div>
     </div>
     <div class="tiles">
       <div class="tile"><span>Peşin alınan</span><b>${fmt(s.prepaid)}</b></div>
       <div class="tile"><span>Peşin iade</span><b>${fmt(s.refunds)}</b></div>
       <div class="tile"><span>İptal edilen oturum</span><b>${s.cancelled}</b><small class="muted">alınmayan ${fmt(s.cancelledDue)}</small></div>
       <div class="tile"><span>Ücretsiz oturum</span><b>${s.freeSessions}</b><small class="muted">${minText(s.freeMinutes)}</small></div>
-      <div class="tile"><span>İndirim</span><b>${fmt(s.discount)}</b></div>
+      <div class="tile"><span>İndirim</span><b>${fmt(s.discountApplied)}</b></div>
       <div class="tile"><span>Personel tüketimi</span><b>${fmt(s.staffCost)}</b></div>
     </div>`;
   } else if (dashTab === 'products') {
@@ -2136,8 +2312,8 @@ async function loadDash() {
     body = `
     <div class="tiles">
       <div class="tile"><span>Satılan ürün</span><b>${s.itemsSold} adet</b></div>
-      <div class="tile"><span>Ürün geliri</span><b>${fmt(s.itemsTotal)}</b></div>
-      <div class="tile"><span>Ürün kârı</span><b>${fmt(s.itemsTotal - s.itemsCost)}</b></div>
+      <div class="tile"><span>Ürün geliri</span><b>${fmt(s.itemsNet)}</b>${s.itemsGross !== s.itemsNet ? `<small class="muted">liste fiyatıyla ${fmt(s.itemsGross)} · indirim payı ${fmt(s.itemsGross - s.itemsNet)}</small>` : ''}</div>
+      <div class="tile"><span>Ürün kârı</span><b>${fmt(s.itemsNet - s.itemsCost)}</b></div>
     </div>
     <div class="dash-grid donuts">
       <div class="section"><h3>Kategorilere göre ürün cirosu</h3>${donut(groupSum(r.products, (p) => p.category, (p) => p.revenue).map((g) => ({ label: g.name, value: g.value, color: prodColor(g.name) })), { title: 'Kategorilere göre ürün cirosu' })}</div>
@@ -2276,7 +2452,7 @@ function pnlView(p) {
     : `<div class="hero-line"><b style="color:var(--${c.net >= 0 ? 'green' : 'red'})">${c.net >= 0 ? 'Kâr' : 'Zarar'}: ${fmt(Math.abs(c.net))}</b>
        <span class="muted">${c.coverage != null ? `Ciro, giderlerin %${String(c.coverage).replace('.', ',')}'${c.coverage >= 100 ? 'ini karşılıyor' : 'ini karşılıyor, kalan kısım açık veriyor'}` : 'Bu ay gider girilmedi'}</span></div>`;
   const rows = [
-    ['Ciro', c.revenue, `Süre ${fmt(c.timeTotal)} · Ürün ${fmt(c.itemsTotal)} · Kart ${fmt(c.card)} · Nakit ${fmt(c.cash)}`],
+    ['Ciro', c.revenue, `Süre ${fmt(c.timeNet)} · Ürün ${fmt(c.itemsNet)}${c.extraNet ? ` · Ek tutar ${fmt(c.extraNet)}` : ''}${c.prepayDiff ? ` · Peşin/iade farkı ${plusMinus(c.prepayDiff)}` : ''} · Kart ${fmt(c.card)} · Nakit ${fmt(c.cash)}`],
     ['Satılan ürünlerin maliyeti', -c.itemsCost, 'Ürün kartlarındaki maliyet fiyatından'],
     ...(c.staffCost ? [['Personel tüketimi (maliyet)', -c.staffCost, '']] : []),
     ...(c.freeCost ? [['Ücretsiz oturumlarda verilen ürün (maliyet)', -c.freeCost, '']] : []),
@@ -3340,6 +3516,10 @@ function renderSettings() {
     .map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
 
   $('#view').innerHTML = `
+    <div class="section"><h2>Yönetim şifresi</h2>
+      <div class="row"><button id="adminChange">Yönetim şifresini değiştir</button>
+        <span class="muted">Dashboard, Raporlar, Gelir-Gider ve Ayarlar bu şifreyle açılır; 5 dakika işlem yapılmazsa kapanır. Şifre unutulursa kasa bilgisayarında data\\yonetim.key dosyası silinir, sonraki açılışta yeni şifre belirlenir.</span></div>
+    </div>
     <div class="section"><h2>Logo</h2>
       <div class="row">
         ${cfg.logo ? `<img class="logo-preview" src="/logo?v=${encodeURIComponent(cfg.logo)}" alt="Logo">` : '<span class="muted">Logo yok, varsayılan işaret kullanılıyor.</span>'}
@@ -3504,6 +3684,7 @@ function collectStations() {
 $('#view').addEventListener('click', async (e) => {
   if (view !== 'settings' || !cfg) return;
   if (e.target.id === 'logoPick') $('#logoFile').click();
+  if (e.target.id === 'adminChange') openAdminChange();
   if (e.target.id === 'logoDel' && await ask('Logo kaldırılsın mı?')) {
     try { await api('logo/delete', {}); toast('Logo kaldırıldı'); applyLogo(''); keepFormAndReload(); } catch (err) { toast(err.message, true); }
   }

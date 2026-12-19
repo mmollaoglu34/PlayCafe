@@ -49,6 +49,47 @@ namespace PlayCafe
             return string.IsNullOrWhiteSpace(type.Category) ? type.Name : type.Category;
         }
 
+        // İndirim, satışın süre ve ürün kısmına tutarlarıyla orantılı paylaştırılır: indirim sonrası pay = tutar × NetFactor.
+        static decimal NetFactor(Sale s)
+        {
+            decimal gross = s.TimeCost + s.ItemsTotal;
+            if (gross <= 0) return 0;
+            return (gross - Math.Min(Math.Max(0, s.Discount), gross)) / gross;
+        }
+
+        // Cironun parçaları; toplamları her zaman ciroya (kasaya giren paraya) eşittir:
+        // süre + ürün + ek tutar (indirim düşülmüş) + peşin/iade farkı = ciro.
+        // Peşin/iade farkı: hesabı henüz kapanmamış ya da iptal edilip kasada kalan peşinler (+), başka gün alınıp
+        // bugün kapanan hesaptan düşülen peşinler (−) ve iadeler (−).
+        static Dictionary<string, object> Breakdown(IEnumerable<Sale> sales)
+        {
+            decimal time = 0, items = 0, extra = 0, discount = 0, total = 0, timeGross = 0, itemsGross = 0;
+            foreach (var s in sales)
+            {
+                decimal ex = (s.Items ?? new List<LineItem>()).Where(i => i.Custom).Sum(i => i.Price * i.Qty);
+                decimal it = s.ItemsTotal - ex;
+                decimal f = NetFactor(s);
+                time += s.TimeCost * f;
+                items += it * f;
+                extra += ex * f;
+                discount += (s.TimeCost + s.ItemsTotal) * (1 - f);
+                total += s.Total;
+                timeGross += s.TimeCost;
+                itemsGross += it;
+            }
+            time = Math.Round(time, 2); items = Math.Round(items, 2); extra = Math.Round(extra, 2);
+            return new Dictionary<string, object>
+            {
+                { "timeNet", time }, { "itemsNet", items }, { "extraNet", extra }, { "prepayDiff", total - time - items - extra },
+                { "discountApplied", Math.Round(discount, 2) }, { "timeGross", timeGross }, { "itemsGross", itemsGross },
+            };
+        }
+
+        static void AddAll(Dictionary<string, object> to, Dictionary<string, object> from)
+        {
+            foreach (var kv in from) to[kv.Key] = kv.Value;
+        }
+
         static object Stats(string from, string to)
         {
             string today = BusinessToday();
@@ -124,7 +165,8 @@ namespace PlayCafe
             {
                 var parts = PartsOf(s);
                 int total = Math.Max(1, parts.Sum(p => p.Minutes));
-                foreach (var p in parts) addStation(p.Station, p.Minutes, s.TimeCost * p.Minutes / total, true);
+                decimal net = s.TimeCost * NetFactor(s);
+                foreach (var p in parts) addStation(p.Station, p.Minutes, Math.Round(net * p.Minutes / total, 2), true);
             }
             foreach (var f in free)
             {
@@ -158,7 +200,7 @@ namespace PlayCafe
             {
                 int h = LocalOf(s.StartedAt > 0 ? s.StartedAt : s.At).Hour;
                 hours[h]++;
-                hourRevenue[h] += s.TimeCost + s.ItemsTotal;
+                hourRevenue[h] += (s.TimeCost + s.ItemsTotal) * NetFactor(s);
             }
             string[] dayNames = { "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar" };
             var weekRevenue = new decimal[7];
@@ -179,12 +221,11 @@ namespace PlayCafe
 
             int playMinutes = sessions.Sum(s => s.Minutes);
             var stationTotals = sessions.Select(s => s.TimeCost + s.ItemsTotal - s.Discount).ToList();
-            var kinds = new Dictionary<string, string> { { "station", "İstasyon" }, { "tab", "Adisyon" }, { "quick", "Tezgah" }, { "prepay", "Peşin" }, { "refund", "İade" } };
+            // İadeler peşin ödemeden düşülür: işlem türlerinin toplamı ciroya eşit olsun.
+            bool anyRefund = sales.Any(s => s.Kind == "refund");
+            var kinds = new Dictionary<string, string> { { "station", "İstasyon" }, { "tab", "Adisyon" }, { "quick", "Tezgah" }, { "prepay", anyRefund ? "Peşin (iade düşülmüş)" : "Peşin" } };
 
-            return new Dictionary<string, object>
-            {
-                { "from", from }, { "to", to },
-                { "summary", new Dictionary<string, object>
+            var summary = new Dictionary<string, object>
                     {
                         { "total", sales.Sum(s => s.Total) },
                         { "cash", sales.Sum(s => CashOf(s)) },
@@ -211,8 +252,13 @@ namespace PlayCafe
                         { "targetRevenue", daily.Where(x => x["target"] != null).Sum(x => (decimal)x["total"]) },
                         { "targetDays", daily.Count(x => x["target"] != null) },
                         { "today", today },
-                    } },
-                { "kinds", sales.GroupBy(s => s.Kind ?? "")
+                    };
+            AddAll(summary, Breakdown(sales));
+            return new Dictionary<string, object>
+            {
+                { "from", from }, { "to", to },
+                { "summary", summary },
+                { "kinds", sales.GroupBy(s => s.Kind == "refund" ? "prepay" : (s.Kind ?? ""))
                     .Select(g => new Dictionary<string, object> { { "name", kinds.ContainsKey(g.Key) ? kinds[g.Key] : g.Key }, { "count", g.Count() }, { "total", g.Sum(s => s.Total) } })
                     .OrderByDescending(x => (decimal)x["total"]).ToList() },
                 { "daily", daily },
@@ -395,7 +441,7 @@ namespace PlayCafe
             decimal operating = expenses.Where(e => !IsGoods(e)).Sum(e => e.Amount);
             decimal goods = expenses.Where(IsGoods).Sum(e => e.Amount);
             decimal costs = itemsCost + staffCost + freeCost + operating;
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "month", month }, { "from", from }, { "to", to },
                 { "revenue", revenue }, { "cash", sales.Sum(s => CashOf(s)) }, { "card", sales.Sum(s => CardOf(s)) },
@@ -410,6 +456,8 @@ namespace PlayCafe
                 { "salesDays", sales.Select(s => DayOf(s.At)).Distinct().Count() },
                 { "expenseCount", expenses.Count },
             };
+            AddAll(result, Breakdown(sales));
+            return result;
         }
 
         // Başa baş günlük ciro: ayın işletme giderlerini (mal alımı hariç) karşılamak için günde gereken ciro.

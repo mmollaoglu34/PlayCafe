@@ -351,3 +351,9 @@ input.guessed { border-color: var(--green); background: color-mix(in srgb, var(-
 .fin-rev { background: #3987e5; }
 .fin-cost { background: #d95926; }
 .fin-net { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Yönetim (şifreli) menüsü */
+.admin-group { display: inline-flex; gap: 4px; align-items: center; padding: 2px 4px; border: 1px dashed var(--line); border-radius: 10px; }
+.admin-group[hidden], #adminBtn[hidden] { display: none; }
+.admin-lock small { color: var(--red); margin-left: 4px; }
+.sum-check { margin: -4px 0 14px; }

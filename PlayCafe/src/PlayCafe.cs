@@ -1952,6 +1952,28 @@ namespace PlayCafe
                         break;
                     }
 
+                case "station/backdate":
+                    {
+                        // Cihaz geç başlatıldıysa başlangıç, müşterinin geldiği saate çekilir (eksi dakika: ileri alınır).
+                        // Ücret tarifeyle yeniden hesaplanır; süreli oturumda kalan süre de buna göre azalır.
+                        var st = FindStation(S(b, "id"));
+                        var s = ActiveSession(st);
+                        if (s.Free) throw new UserError("Ücretsiz oturumda başlangıç değiştirilmez; önce ücretliye çevirin.");
+                        int minutes = I(b, "minutes", 0);
+                        if (minutes == 0) throw new UserError("Kaç dakika önce başladığını girin.");
+                        if (minutes > 600) throw new UserError("En fazla 10 saat geriye alınabilir.");
+                        if (s.Segments.Count == 0) throw new UserError("Oturumun süresi yok.");
+                        var first = s.Segments[0];
+                        long newStart = first.Start - minutes * 60000L;
+                        long firstEnd = first.End > 0 ? first.End : now;
+                        if (newStart >= firstEnd - 60000L) throw new UserError("Başlangıç bu kadar ileri alınamaz.");
+                        first.Start = newStart;
+                        s.StartedAt -= minutes * 60000L;
+                        Log(string.Format("{0}: başlangıç {1} dk {2} alındı ({3})", st.Name, Math.Abs(minutes), minutes > 0 ? "geriye" : "ileri",
+                            DateTimeOffset.FromUnixTimeMilliseconds(s.StartedAt).ToLocalTime().ToString("HH:mm")));
+                        break;
+                    }
+
                 case "station/free-end":
                     {
                         // Ücretsiz oturumu bitir: ciroya yazılmaz; ürün aldıysa personel tüketimi olarak stoktan düşer.
@@ -2648,6 +2670,15 @@ namespace PlayCafe
                 sale.Label = "Tezgah satışı";
             }
 
+            // Müşteri hesaptan fazla verdiyse (üstü kalsın) ya da elle eklenen tutar: "Ek tutar" satırı olarak ciroya girer.
+            decimal extra = Math.Round(D(b, "extra", 0), 2);
+            if (extra < 0) throw new UserError("Ek tutar eksi olamaz; indirim alanını kullanın.");
+            if (extra > 0)
+            {
+                string extraNote = (S(b, "extraNote") ?? "").Trim();
+                sale.Items = sale.Items.ToList();
+                sale.Items.Add(CustomLine(extraNote == "" ? "Fazla ödeme (üstü kalsın)" : extraNote, extra));
+            }
             sale.ItemsTotal = ItemsTotal(sale.Items);
             sale.ItemsCost = sale.Items.Sum(i => i.Cost * i.Qty);
             decimal gross = Math.Max(0, sale.TimeCost + sale.ItemsTotal - sale.Discount);

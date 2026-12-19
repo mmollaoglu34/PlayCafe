@@ -880,6 +880,13 @@ function openMore(id) {
       <h3>Tarife değiştir</h3>
       ${chips('rate', rateOptions(st).map((r) => ({ value: r.Name, label: rateLabel(r) })), s.rateName)}
       <p class="muted">Yeni tarife şu andan itibaren geçerli olur, önceki süre eski tarifeden hesaplanır.</p>
+      ${s.free ? '' : `<h3>Başlangıç saati <span class="muted">(şu an ${timeOf(s.startedAt)})</span></h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="muted">Cihaz geç açıldıysa:</span>
+        ${[5, 10, 15, 30].map((m) => `<button data-back="${m}">${m} dk önce başlat</button>`).join('')}
+        <input name="backTime" type="time" value="${timeOf(s.startedAt)}" style="max-width:120px" title="Müşterinin geldiği saat"><button id="backSet">Bu saate çek</button>
+      </div>
+      <p class="muted">Ücret, müşterinin geldiği saatten tarifeyle yeniden hesaplanır${s.mode === 'fixed' ? '; kalan süre de o kadar azalır' : ''}.</p>`}
       <h3>Başka istasyona geç</h3>
       <button id="switch" ${free.length ? '' : 'disabled'}>⇄ Hesap kapatmadan başka istasyona geç</button>
       ${s.mode === 'fixed' && !s.prepaid ? '<h3>Süre</h3><button id="open">Süresiz yap (çıkışta hesap)</button>' : ''}
@@ -896,6 +903,22 @@ function openMore(id) {
       const toPaid = box.querySelector('#toPaid');
       if (toPaid) toPaid.onclick = () => openToPaid(id);
       box.querySelector('#switch').onclick = () => openSwitch(id);
+      const backdate = async (minutes) => {
+        if (!minutes) return;
+        await act('station/backdate', { id, minutes }, `${st.name}: başlangıç ${Math.abs(minutes)} dk ${minutes > 0 ? 'geriye' : 'ileri'} alındı`); closeModal();
+      };
+      box.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => backdate(Number(b.dataset.back)); });
+      const backSet = box.querySelector('#backSet');
+      if (backSet) backSet.onclick = () => {
+        const v = box.querySelector('[name=backTime]').value;
+        if (!v) return;
+        const [h, m] = v.split(':').map(Number);
+        const cur = new Date(s.startedAt);
+        const t = new Date(s.startedAt); t.setHours(h, m, cur.getSeconds(), cur.getMilliseconds());
+        // Gece yarısını geçen oturum: girilen saat başlangıçtan çok sonraysa önceki güne aittir.
+        if (t.getTime() - s.startedAt > 12 * 3600000) t.setDate(t.getDate() - 1);
+        backdate(Math.round((s.startedAt - t.getTime()) / 60000));
+      };
       const open = box.querySelector('#open');
       if (open) open.onclick = async () => { await act('station/open', { id }); closeModal(); };
       const prepay = async (method) => {
@@ -1163,17 +1186,17 @@ function bindSplit(box, onChange) {
 
 function openCheckout(req) {
   // Tutar ekran açıldığı anda sabitlenir (süre o an durur); indirim girilip silinse de toplam zıplamaz.
-  const f = { method: 'card', discount: 0, cash: 0 };
+  const f = { method: 'card', discount: 0, cash: 0, extra: 0, extraNote: '' };
   const p = checkoutPreview(req);
   const at = state.now || 0;
   const money2 = (n) => Math.round(n * 100) / 100;
-  const totalOf = () => money2(Math.max(0, money2(Math.max(0, p.time + p.items - f.discount)) - (p.prepaid || 0)));
+  const totalOf = () => money2(Math.max(0, money2(Math.max(0, p.time + p.items + f.extra - f.discount)) - (p.prepaid || 0)));
   // İstasyon ve adisyonda hesap ekranından ürün eklenebilir; dönünce tutar yeniden hesaplanır.
   const canAdd = req.target === 'station' || req.target === 'tab';
   openModal({
     title: 'Hesap al',
     render: () => {
-      const gross = money2(Math.max(0, p.time + p.items - f.discount));
+      const gross = money2(Math.max(0, p.time + p.items + f.extra - f.discount));
       const prepaid = p.prepaid || 0;
       const total = totalOf();
       return `
@@ -1181,6 +1204,7 @@ function openCheckout(req) {
         <div class="breakdown notice">
           ${p.time ? `<span>Süre ücreti</span><b>${fmtShort(p.time)}</b>` : ''}
           <span>Ürünler${canAdd ? ' <button id="addItems" title="Hesabı kapatmadan önce ürün ekle">+ Ürün ekle</button>' : ''}</span><b>${fmtShort(p.items)}</b>
+          ${f.extra ? `<span>${esc(f.extraNote || 'Fazla ödeme (üstü kalsın)')}</span><b>+${fmtShort(f.extra)}</b>` : ''}
           ${f.discount ? `<span>İndirim</span><b>−${fmtShort(f.discount)}</b>` : ''}
           ${prepaid ? `<span>Peşin ödendi</span><b>−${fmtShort(prepaid)}</b>` : ''}
         </div>
@@ -1188,7 +1212,11 @@ function openCheckout(req) {
         ${prepaid && total === 0 ? `<div class="notice">Peşin ödeme hesabı karşılıyor, ek ödeme alınmayacak.${prepaid > gross ? ` Peşin ödeme ${fmt(prepaid - gross)} fazla.` : ''}</div>` : ''}
         <div class="field"><span>Ödeme şekli</span>${chips('method', total > 0 ? METHOD_OPTIONS : METHOD_OPTIONS.slice(0, 2), f.method)}</div>
         ${f.method === 'mixed' ? splitFields(f.cash, total) : ''}
-        <div class="field"><span>İndirim (TL)</span><input name="discount" type="number" min="0" step="1" value="${f.discount || ''}" style="max-width:160px"></div>
+        <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+          <div class="field"><span>İndirim (TL)</span><input name="discount" type="number" min="0" step="1" value="${f.discount || ''}" style="max-width:140px"></div>
+          <div class="field" title="Müşteri fazla verdi ve üstünü istemedi, ya da hesaba elle tutar eklenecek. Ciroya 'Ek tutar' olarak girer."><span>Fazla ödeme / ek tutar (TL)</span><input name="extra" type="number" min="0" step="1" value="${f.extra || ''}" style="max-width:140px"></div>
+          ${f.extra ? `<div class="field"><span>Açıklama</span><input name="extraNote" maxlength="80" value="${esc(f.extraNote)}" placeholder="Fazla ödeme (üstü kalsın)" style="max-width:220px"></div>` : ''}
+        </div>
         <div class="footer"><button data-close>Vazgeç</button><button class="primary big" id="go">Ödemeye geç</button></div>`;
     },
     bind: (box) => {
@@ -1198,13 +1226,18 @@ function openCheckout(req) {
       if (addBtn) addBtn.onclick = () => openItems(req.target, req.id, () => openCheckout(req));
       const d = box.querySelector('[name=discount]');
       d.onchange = () => { f.discount = money2(Math.max(0, Number(d.value) || 0)); renderModal(); };
+      const ex = box.querySelector('[name=extra]');
+      ex.onchange = () => { f.extra = money2(Math.max(0, Number(ex.value) || 0)); renderModal(); };
+      const exNote = box.querySelector('[name=extraNote]');
+      if (exNote) exNote.oninput = () => { f.extraNote = exNote.value; };
       box.querySelector('#go').onclick = async () => {
         f.discount = money2(Math.max(0, Number(d.value) || 0));
+        f.extra = money2(Math.max(0, Number(ex.value) || 0));
         if (f.method === 'mixed') {
           const total = totalOf();
           if (!(f.cash > 0 && f.cash < total)) { toast(`Nakit tutarını girin (0 ile ${fmtShort(total)} arasında; kalanı kartla alınır).`, true); return; }
         }
-        const payment = await act('checkout', { ...req, method: f.method, cash: f.cash || 0, discount: f.discount, at });
+        const payment = await act('checkout', { ...req, method: f.method, cash: f.cash || 0, discount: f.discount, extra: f.extra, extraNote: f.extraNote.trim(), at });
         if (req.target === 'quick') { Object.keys(quickCart).forEach((k) => delete quickCart[k]); quickExtras.length = 0; }
         if (payment.Status === 'done') { closeModal(); toast('Hesap kapandı (peşin ödemeyle)'); return; }
         openPayment(payment.Id);

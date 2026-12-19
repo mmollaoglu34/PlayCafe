@@ -363,6 +363,11 @@ Anahtar Windows'un kendi şifrelemesiyle `data\github.key` dosyasında saklanır
 - Şifreler listede gizlidir; **Göster** veya **⧉ (kopyala)** ile tek tek açılır. Kopyalanan şifre 30 saniye sonra panodan silinir.
 - **Üret** düğmesi 16 karakterlik rastgele şifre oluşturur.
 
+## 8a. Geç başlatılan cihaz ve fazla ödeme
+
+- **Cihaz geç açıldıysa:** istasyon kartında **Diğer > Başlangıç saati** bölümünden "5/10/15/30 dk önce başlat" ya da müşterinin geldiği saati girip **Bu saate çek**. Ücret o saatten tarifeyle yeniden hesaplanır; süreli oturumda kalan süre de o kadar azalır. İşlem Kayıtlar'a yazılır.
+- **Müşteri fazla verdiyse (üstü kalsın) ya da hesaba tutar eklenecekse:** **Hesap al** ekranında **Fazla ödeme / ek tutar** alanına girin (isteğe bağlı açıklama). Tutar toplama eklenir, ciroda "Ek tutar" olarak görünür.
+
 ## 9a. Yönetim (şifreli menü)
 
 **Dashboard, Raporlar, Gelir-Gider ve Ayarlar** üst menüde **🔒 Yönetim** düğmesinin altındadır.

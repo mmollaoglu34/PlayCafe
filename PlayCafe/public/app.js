@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.20-1';
+const APP_VER = '2026.12.20-2';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -3482,7 +3482,7 @@ function campaignWhen(c, types) {
   parts.push(c.Days && c.Days.length ? DAY_ORDER.filter((d) => c.Days.includes(d)).map((d) => DAY_NAMES[d]).join(' ') : 'Her gün');
   if (c.FromHour !== c.ToHour) parts.push(`${String(c.FromHour).padStart(2, '0')}:00–${String(c.ToHour).padStart(2, '0')}:00 arası başlayan`);
   if (c.DateFrom || c.DateTo) parts.push(`${c.DateFrom ? fmtDay(c.DateFrom) : '…'} – ${c.DateTo ? fmtDay(c.DateTo) : '…'}`);
-  parts.push(c.Repeat ? 'her turda tekrar' : 'oturum başına bir kez');
+  parts.push('oturum başına bir kez');
   return parts.join(' · ');
 }
 const fmtDay = (d) => new Date(d + 'T00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -3497,7 +3497,7 @@ function renderCampaigns() {
   const { list, usage, types } = campState.data;
   el.innerHTML = `
     <div class="row"><h2>Kampanyalar</h2><span class="spacer" style="flex:1"></span><button class="primary" id="addCampaign">+ Kampanya ekle</button></div>
-    <p class="muted">Oturum başlatılırken bölüme, güne ve saate uyan kampanya otomatik eklenir. Hesapta bedava dakikalar süre ücretinden düşülür; birden fazla kampanya uyarsa müşteriye en avantajlısı uygulanır. Süreli oturumda bedava süre limite eklenir (2 saat seçilince 2 saat 30 dk açılır, ücreti 2 saat). Kasiyer başlatırken "Kampanyasız" seçebilir.</p>
+    <p class="muted">Oturum başlatılırken bölüme, güne ve saate uyan kampanya otomatik eklenir. Hesapta bedava dakikalar süre ücretinden düşülür; birden fazla kampanya uyarsa müşteriye en avantajlısı uygulanır. Süreli oturumda bedava süre limite eklenir (2 saat seçilince 2 saat 30 dk açılır, ücreti 2 saat). Bedava süre oturum başına bir kez verilir. Kasiyer başlatırken "Kampanyasız" seçebilir.</p>
     ${list.length ? `<div class="campaign-list">${list.map((c) => {
       const u = usage[c.Id];
       return `<div class="section campaign-card ${c.Active ? '' : 'off'}">
@@ -3528,14 +3528,14 @@ function renderCampaigns() {
 }
 
 const campBody = (c) => ({
-  id: c.Id || '', name: c.Name || '', playMinutes: c.PlayMinutes, freeMinutes: c.FreeMinutes, repeat: !!c.Repeat, active: c.Active !== false,
+  id: c.Id || '', name: c.Name || '', playMinutes: c.PlayMinutes, freeMinutes: c.FreeMinutes, active: c.Active !== false,
   types: c.Types || [], days: c.Days || [], fromHour: c.FromHour || 0, toHour: c.ToHour || 0, dateFrom: c.DateFrom || '', dateTo: c.DateTo || '',
 });
 
 function openCampaign(c) {
   const types = campState.data.types;
   const f = c ? { ...c, Types: [...(c.Types || [])], Days: [...(c.Days || [])] }
-    : { Name: '', PlayMinutes: 120, FreeMinutes: 30, Repeat: true, Active: true, Types: [], Days: [], FromHour: 0, ToHour: 0, DateFrom: '', DateTo: '' };
+    : { Name: '', PlayMinutes: 120, FreeMinutes: 30, Active: true, Types: [], Days: [], FromHour: 0, ToHour: 0, DateFrom: '', DateTo: '' };
   const presets = [[60, 15], [120, 30], [180, 60]];
   const hourOpts = (sel) => Array.from({ length: 25 }, (_, h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
   openModal({
@@ -3548,7 +3548,6 @@ function openCampaign(c) {
         <label class="field" style="flex:1;min-width:200px"><span>Ad (boş bırakılırsa otomatik)</span><input name="cname" maxlength="60" value="${esc(f.Name || '')}" placeholder="ör. Hafta içi happy hour"></label>
       </div>
       <div class="campaign-note" id="campPreview"></div>
-      <label class="check"><input type="checkbox" id="cRepeat" ${f.Repeat ? 'checked' : ''}> Her turda tekrar etsin (ör. 4 saat oynayana 2 × bedava süre)</label>
       <div class="field"><span>Geçerli bölümler (hiçbiri seçilmezse tümü)</span><div class="check-row">${types.map((t) => `<label class="check"><input type="checkbox" data-ctype="${esc(t.key)}" ${f.Types.includes(t.key) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('')}</div></div>
       <div class="field"><span>Günler (hiçbiri seçilmezse her gün)</span><div class="check-row">${DAY_ORDER.map((d) => `<label class="check"><input type="checkbox" data-cday="${d}" ${f.Days.includes(d) ? 'checked' : ''}> ${DAY_NAMES[d]}</label>`).join('')}</div></div>
       <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
@@ -3564,19 +3563,18 @@ function openCampaign(c) {
       const play = box.querySelector('[name=play]'), free = box.querySelector('[name=free]');
       const preview = () => {
         const p = Number(play.value) || 0, fr = Number(free.value) || 0;
-        const rep = box.querySelector('#cRepeat').checked;
         box.querySelector('#campPreview').textContent = p > 0 && fr > 0
-          ? `Örnek: ${durText(p)} süreli açılan oturum ${durText(p + fr)} oynar, ücreti ${durText(p)}. Süresiz oturumda ${durText(p + fr)} oynayan ${durText(p)} öder${rep ? `; ${durText(2 * (p + fr))} oynayan ${durText(2 * p)} öder` : ''}.`
+          ? `Örnek: ${durText(p)} süreli açılan oturum ${durText(p + fr)} oynar, ücreti ${durText(p)}. Süresiz oturumda ${durText(p + fr)} oynayan ${durText(p)} öder; daha uzun oynayan da en fazla ${durText(fr)} bedava alır (oturum başına bir kez).`
           : '';
       };
       box.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => { const [p, fr] = b.dataset.preset.split(':'); play.value = p; free.value = fr; preview(); }; });
-      play.oninput = preview; free.oninput = preview; box.querySelector('#cRepeat').onchange = preview;
+      play.oninput = preview; free.oninput = preview;
       preview();
       box.querySelector('#go').onclick = async () => {
         const body = {
           id: f.Id || '', name: box.querySelector('[name=cname]').value.trim(),
           playMinutes: Number(play.value) || 0, freeMinutes: Number(free.value) || 0,
-          repeat: box.querySelector('#cRepeat').checked, active: box.querySelector('#cActive').checked,
+          active: box.querySelector('#cActive').checked,
           types: [...box.querySelectorAll('[data-ctype]:checked')].map((x) => x.dataset.ctype),
           days: [...box.querySelectorAll('[data-cday]:checked')].map((x) => Number(x.dataset.cday)),
           fromHour: Number(box.querySelector('#cFrom').value), toHour: Number(box.querySelector('#cTo').value),

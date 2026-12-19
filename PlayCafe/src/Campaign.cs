@@ -17,7 +17,7 @@ namespace PlayCafe
         // Bu kadar dakika oynayana FreeMinutes dakika bedava.
         public int PlayMinutes { get; set; }
         public int FreeMinutes { get; set; }
-        // true: her PlayMinutes için tekrar verilir (4 saat oynayana 2 × 30 dk). false: oturum başına bir kez.
+        // Bedava süre oturum başına bir kez verilir (kullanıcı isteği). Alan, eski kayıtlarla uyum için duruyor; her zaman false kaydedilir.
         public bool Repeat { get; set; }
         // Geçerli bölümler (StationType.Key). Boşsa tüm bölümler.
         public List<string> Types { get; set; }
@@ -29,7 +29,7 @@ namespace PlayCafe
         // İsteğe bağlı tarih aralığı (yyyy-MM-dd, iki uç dahil).
         public string DateFrom { get; set; }
         public string DateTo { get; set; }
-        public Campaign() { Active = true; Repeat = true; Types = new List<string>(); Days = new List<int>(); }
+        public Campaign() { Active = true; Repeat = false; Types = new List<string>(); Days = new List<int>(); }
     }
 
     // Oturuma kopyalanan kampanya bilgisi.
@@ -170,7 +170,7 @@ namespace PlayCafe
                         c.Name = (S(b, "name") ?? "").Trim();
                         c.PlayMinutes = play;
                         c.FreeMinutes = free;
-                        c.Repeat = S(b, "repeat") != "False";
+                        c.Repeat = false;
                         c.Active = S(b, "active") != "False";
                         c.Types = List(b, "types").Select(x => Convert.ToString(x)).Where(x => Db.Settings.StationTypes.Any(t => t.Key == x)).Distinct().ToList();
                         c.Days = List(b, "days").Select(x => Convert.ToInt32(x, CultureInfo.InvariantCulture)).Where(x => x >= 0 && x <= 6).Distinct().OrderBy(x => x).ToList();

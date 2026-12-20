@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AlpStation TV</title>
+  <style>
+    :root { --bg: #070a12; --panel: #111827; --text: #f5f7fb; --muted: #9aa6b8; --gold: #ffc94d; --green: #2fbf71; --orange: #ff8a3d; --red: #ff4d5e; --blue: #4f8cff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Samsung One", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 3vh 4vw 0; }
+    #logo { height: 9vh; object-fit: contain; }
+    #cafe { font-size: 3.4vmin; font-weight: 700; letter-spacing: .08em; color: var(--muted); }
+    #name { font-size: 3.4vmin; font-weight: 700; color: var(--muted); letter-spacing: .05em; }
+    main { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6vw; padding: 2vh 5vw 5vh; }
+    .col { display: flex; flex-direction: column; align-items: center; text-align: center; }
+    .text { max-width: 46vw; align-items: flex-start; text-align: left; }
+    h1 { font-size: 9vmin; margin: 0 0 2vh; line-height: 1.05; }
+    h2 { font-size: 4.2vmin; margin: 0 0 1.5vh; }
+    p { font-size: 3.2vmin; color: var(--muted); margin: 0 0 1.2vh; line-height: 1.35; }
+    .big { font-size: 4vmin; color: var(--text); font-weight: 600; }
+    .qr { background: #fff; padding: 2.2vmin; border-radius: 2.4vmin; box-shadow: 0 0 0 .6vmin rgba(255,255,255,.08); }
+    .qr canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    .qr.l { width: 52vmin; height: 52vmin; }
+    .qr.m { width: 38vmin; height: 38vmin; }
+    .card { background: var(--panel); border-radius: 3vmin; padding: 4vmin 4vmin 3vmin; display: flex; flex-direction: column; align-items: center; }
+    .card h2 { margin-top: 2.4vh; }
+    .gold { color: var(--gold); }
+    .red { color: var(--red); }
+    #timer { font-size: 22vmin; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; color: var(--green); }
+    body.warn #timer { color: var(--orange); }
+    body.expired h1 { animation: blink 1.2s infinite; }
+    @keyframes blink { 50% { opacity: .45; } }
+    .bar { width: 40vw; height: 1.2vh; background: #1f2937; border-radius: 1vh; overflow: hidden; margin-top: 2vh; }
+    .bar > div { height: 100%; background: var(--gold); transition: width 1s linear; }
+    .cards { display: flex; gap: 3vw; }
+    .cards .qr.m { width: 30vmin; height: 30vmin; }
+    .cards .card { width: 40vmin; text-align: center; }
+    .cards .card h2 { font-size: 3.4vmin; white-space: nowrap; }
+    .cards .card p { font-size: 2.8vmin; margin-bottom: .6vh; }
+    ul.info { margin: 2vh 0 0; padding-left: 4vmin; }
+    ul.info li { font-size: 3.1vmin; color: var(--text); margin-bottom: 1.6vh; line-height: 1.3; }
+    .site { font-size: 3.6vmin; color: var(--gold); font-weight: 700; margin-top: 2vh; }
+    footer { text-align: center; font-size: 2.6vmin; color: var(--muted); padding-bottom: 3vh; }
+  </style>
+</head>
+<body>
+  <header><img id="logo" alt="" hidden><div id="cafe"></div><div id="name"></div></header>
+  <main id="main"><div class="col"><p class="big">Bağlanıyor…</p></div></main>
+  <footer id="foot"></footer>
+  <script src="/qrcode.js"></script>
+  <script>
+    'use strict';
+    // Kullanım: /tv.html?ad=PS-01 (istasyon adı) ya da ?id=<istasyon kimliği>.
+    // Samsung TV'de AlpStation uygulamasının içinde açılır; tarayıcıda da önizlenebilir.
+    // Oyun sürerken uygulamaya "çık" mesajı gönderir, TV PlayStation'ın HDMI girişine döner.
+    const params = new URLSearchParams(location.search);
+    const query = params.get('id') ? 'id=' + encodeURIComponent(params.get('id')) : 'ad=' + encodeURIComponent(params.get('ad') || '');
+    const inApp = window.parent !== window;
+    const $ = (sel) => document.querySelector(sel);
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+
+    let lastKey = '';
+    let playingSince = 0;
+
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+    function dur(ms) {
+      let t = Math.max(0, Math.floor(ms / 1000));
+      const h = Math.floor(t / 3600); t %= 3600;
+      const m = Math.floor(t / 60); const s = t % 60;
+      const pad = (x) => String(x).padStart(2, '0');
+      return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
+    // QR'ı tuvale çizer (kenar boşluğu kutunun beyaz dolgusu).
+    function drawQr(box, text) {
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      const n = qr.getModuleCount();
+      const scale = Math.max(4, Math.floor(1000 / n));
+      const c = document.createElement('canvas');
+      c.width = c.height = n * scale;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#000';
+      for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (qr.isDark(r, col)) g.fillRect(col * scale, r * scale, scale, scale);
+      box.innerHTML = '';
+      box.appendChild(c);
+    }
+
+    function qrBoxes(map) {
+      for (const [id, text] of Object.entries(map)) { const el = document.getElementById(id); if (el && text) drawQr(el, text); }
+    }
+
+    function tell(type) { if (inApp) window.parent.postMessage({ alpstation: type }, '*'); }
+
+    function render(data) {
+      const st = data.station;
+      const s = st.session;
+      document.title = st.name + ' · ' + data.cafeName;
+      $('#name').textContent = st.name;
+      const logo = $('#logo');
+      const logoUrl = data.logo ? '/logo?v=' + encodeURIComponent(data.logo) : '';
+      logo.hidden = !logoUrl;
+      $('#cafe').textContent = logoUrl ? '' : data.cafeName;
+      if (logoUrl && logo.getAttribute('src') !== logoUrl) logo.src = logoUrl;
+
+      const pts = data.points;
+      let phase;
+      if (s && s.expired) phase = 'expired';
+      else if (s) phase = 'playing';
+      else if (pts) phase = 'ended';
+      else phase = 'idle';
+      document.body.className = phase;
+
+      // Oyun sürüyor: TV uygulamasında birkaç saniye sonra kapan (TV PlayStation'a döner); tarayıcıda süreyi göster.
+      if (phase === 'playing') {
+        const fixed = s.mode === 'fixed';
+        const warn = fixed && s.running && s.remainingMs <= data.warnMinutes * 60000;
+        document.body.className = warn ? 'playing warn' : 'playing';
+        const key = 'playing';
+        if (lastKey !== key) {
+          $('#main').innerHTML = `<div class="col"><div id="timer"></div><p class="big" id="lbl"></p><p id="sub"></p></div>`;
+          lastKey = key;
+          playingSince = Date.now();
+        }
+        $('#timer').textContent = s.closing ? dur(s.elapsedMs) : fixed ? dur(s.remainingMs) : dur(s.elapsedMs);
+        $('#lbl').textContent = s.closing ? 'Hesabınız hazırlanıyor' : !s.running ? 'Duraklatıldı' : fixed ? 'Kalan süre' : 'Oynanan süre';
+        $('#sub').textContent = inApp ? 'Oyun ekranına dönülüyor…' : '';
+        $('#foot').textContent = '';
+        if (Date.now() - playingSince > 2500) tell('exit');
+        return;
+      }
+
+      if (phase === 'expired') {
+        const key = 'expired|' + (pts ? pts.url : '');
+        if (lastKey !== key) {
+          $('#main').innerHTML = `
+            <div class="col text">
+              <h1 class="red">SÜRENİZ DOLDU</h1>
+              <p class="big">Süre eklemek için lütfen kasaya başvurun.</p>
+              ${pts ? `<p>Oyuncu profilin varsa QR'ı okut, bugünkü ziyaret puanını kazan.</p>` : ''}
+            </div>
+            ${pts ? `<div class="card"><div class="qr l" id="qrPts"></div><h2 class="gold">🏆 Puanını kazan</h2><p>Level Up Club</p></div>` : ''}`;
+          if (pts) qrBoxes({ qrPts: pts.url });
+          lastKey = key;
+        }
+        $('#foot').textContent = st.name;
+        return;
+      }
+
+      if (phase === 'ended') {
+        const key = 'ended|' + pts.url;
+        if (lastKey !== key) {
+          $('#main').innerHTML = `
+            <div class="col text">
+              <h1>Teşekkürler! 🎮</h1>
+              <p class="big">Puanını almayı unutma.</p>
+              <p>Telefonunla QR'ı okut, Level Up Club profilinde bugünkü ziyaretin kaydedilsin. Profilin yoksa hemen oluşturabilirsin.</p>
+              <div class="bar"><div id="left"></div></div>
+            </div>
+            <div class="card"><div class="qr l" id="qrPts"></div><h2 class="gold">🏆 Puanını kazan</h2><p>Burada herkes kazanabilir.</p></div>`;
+          qrBoxes({ qrPts: pts.url });
+          lastKey = key;
+        }
+        const left = Math.max(0, pts.until - data.now);
+        $('#left').style.width = Math.min(100, (left / (pts.until - pts.endedAt)) * 100) + '%';
+        $('#foot').textContent = 'QR ' + dur(left) + ' sonra kapanacak';
+        return;
+      }
+
+      // Bekleme ekranı: istasyon adı, bilgi satırları, web sitesi, misafir Wi-Fi ve Level Up Club QR'ları.
+      const key = 'idle|' + JSON.stringify([st.name, data.wifi, data.clubHome, data.website, data.info]);
+      if (lastKey !== key) {
+        const cards = [];
+        if (data.wifi) cards.push(`<div class="card"><div class="qr m" id="qrWifi"></div><h2>📶 Ücretsiz Wi-Fi</h2><p>${esc(data.wifi.ssid)}</p><p>Okut, şifresiz bağlan</p></div>`);
+        if (data.clubHome) cards.push(`<div class="card"><div class="qr m" id="qrClub"></div><h2 class="gold">🏆 Level Up Club</h2><p>Profilini oluştur,</p><p>rozetlerini kazan</p></div>`);
+        $('#main').innerHTML = `
+          <div class="col text">
+            <h1>${esc(st.name)}</h1>
+            <p class="big">Hoş geldin! Oyuna başlamak için kasaya uğra.</p>
+            <ul class="info">${(data.info || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+            ${data.website ? `<p class="site">🌐 ${esc(data.website)}</p>` : ''}
+          </div>
+          ${cards.length ? `<div class="cards">${cards.join('')}</div>` : ''}`;
+        qrBoxes({ qrWifi: data.wifi && data.wifi.qr, qrClub: data.clubHome });
+        lastKey = key;
+      }
+      $('#foot').textContent = 'Sen de AlpStation\'ın bir sonraki yıldızı ol!';
+    }
+
+    async function tick() {
+      try {
+        const res = await fetch('/api/tv?' + query, { cache: 'no-store' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        render(data);
+        tell('alive');
+      } catch (e) {
+        lastKey = '';
+        $('#main').innerHTML = `<div class="col"><p class="big">${esc(e.message || 'Kasaya bağlanılamıyor')}</p><p>Kasadaki PlayCafe açık mı?</p></div>`;
+      }
+    }
+
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>

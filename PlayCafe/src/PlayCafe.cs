@@ -102,6 +102,8 @@ namespace PlayCafe
         public List<StationType> StationTypes { get; set; }
         public IcafeSettings Icafe { get; set; }
         public OdealSettings Odeal { get; set; }
+        // Samsung TV ekranı: misafir Wi-Fi ve Level Up Club QR'ları (Tv.cs).
+        public TvSettings Tv { get; set; }
 
         public Settings()
         {
@@ -117,14 +119,18 @@ namespace PlayCafe
             StationTypes = new List<StationType>();
             Icafe = new IcafeSettings();
             Odeal = new OdealSettings();
+            Tv = new TvSettings();
         }
     }
 
     public class Plug
     {
-        // none | shelly | shelly2 | tasmota | url
+        // none | shelly | shelly2 | tasmota | url | samsung (Samsung TV IP kumandası, Tv.cs)
         public string Type { get; set; }
         public string Host { get; set; }
+        // samsung: oyun başlayınca seçilecek giriş (HDMI1..HDMI4; boşsa giriş değiştirilmez) ve Wake-on-LAN için MAC.
+        public string Hdmi { get; set; }
+        public string Mac { get; set; }
         public string OnUrl { get; set; }
         public string OffUrl { get; set; }
         public Plug() { Type = "none"; }
@@ -358,9 +364,12 @@ namespace PlayCafe
         public List<Campaign> Campaigns { get; set; }
         public List<string> Log { get; set; }
         public VrConfig Vr { get; set; }
+        // Samsung TV IP kumandası anahtarları (TV IP -> token). TV'de "İzin ver" denince alınır.
+        public Dictionary<string, string> TvTokens { get; set; }
 
         public Db()
         {
+            TvTokens = new Dictionary<string, string>();
             FreeSessions = new List<FreeSession>();
             CancelledSessions = new List<CancelledSession>();
             Expenses = new List<Expense>();
@@ -391,7 +400,7 @@ namespace PlayCafe
         static string DataFile;
         static string PublicDir;
         // public/app.js içindeki APP_VER ile aynı olmalı; her güncellemede ikisi birlikte artırılır.
-        const string AppVersion = "2026.12.20-1";
+        const string AppVersion = "2026.12.20-2";
         static Timer Ticker;
 
         public static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
@@ -939,6 +948,7 @@ namespace PlayCafe
         {
             var p = st.Plug;
             if (p == null || string.IsNullOrEmpty(p.Type) || p.Type == "none") return;
+            if (p.Type == "samsung") { SamsungTv(st, on); return; }
             string url = null;
             switch (p.Type)
             {
@@ -2328,6 +2338,11 @@ namespace PlayCafe
                         var st = Json.ConvertToType<Settings>(b["settings"]);
                         if (st.Icafe == null) st.Icafe = new IcafeSettings();
                         if (st.Odeal == null) st.Odeal = new OdealSettings();
+                        if (st.Tv == null) st.Tv = Db.Settings.Tv ?? new TvSettings();
+                        if (string.IsNullOrWhiteSpace(st.Tv.ClubSecret))
+                            st.Tv.ClubSecret = Db.Settings.Tv != null && !string.IsNullOrWhiteSpace(Db.Settings.Tv.ClubSecret) ? Db.Settings.Tv.ClubSecret : NewClubSecret();
+                        st.Tv.ClubSecret = st.Tv.ClubSecret.Trim();
+                        st.Tv.AfterMinutes = Math.Max(1, Math.Min(30, st.Tv.AfterMinutes));
                         if (st.StationTypes == null || st.StationTypes.Count == 0) throw new UserError("En az bir bölüm gerekli.");
                         foreach (var t in st.StationTypes)
                         {
@@ -2588,6 +2603,9 @@ namespace PlayCafe
                         };
                     }
 
+                case "tv":
+                    return TvView(q["id"] ?? q["ad"] ?? "", now);
+
                 case "campaigns":
                     return CampaignApi(route, b);
 
@@ -2790,6 +2808,7 @@ namespace PlayCafe
                 var st = Db.Stations.FirstOrDefault(s => s.Id == sale.SourceId);
                 if (st != null)
                 {
+                    TvMarkEnded(st, st.Session);
                     st.Session = null;
                     actions.Add(delegate { DeviceClose(st, MainMethod(sale)); });
                 }

@@ -304,6 +304,42 @@ Kasada da süre dolunca sesli uyarı çalar ve ekranın üstünde kırmızı ala
 - **Akıllı priz:** TV'nin fişi Shelly veya Tasmota akıllı prize takılırsa süre bitince TV kapanır, süre eklenince açılır. Ayarlar > İstasyonlar'da prizin tipini ve IP adresini girin. **PlayStation'ın fişini prize takmayın**, elektriği aniden kesilen konsolda veri bozulabilir.
 - **TV'de uyarı ekranı:** TV'nin boş bir HDMI girişine küçük bir bilgisayar (ör. Raspberry Pi) takılırsa, süre bitince TV o girişe geçirilip uyarı ekranı gösterilebilir. Bu, HDMI-CEC ile yapılır ve "Özel URL" priz tipiyle bağlanır. Ek donanım ve kurulum gerektirir.
 
+## 5a. Samsung TV ekranı (AlpStation TV uygulaması)
+
+PlayStation TV'leri Samsung ise TV'yi prizden kesmeye gerek yoktur. TV'ye AlpStation uygulaması kurulur ve PlayCafe TV'yi ağ üzerinden yönetir:
+
+- **Oturum açılınca:** TV kapalıysa açılır (Wake-on-LAN), seçilen HDMI girişine (PlayStation) geçer. Uygulama açıksa kendini kapatır.
+- **Süre dolunca:** TV'de AlpStation ekranı açılır: "SÜRENİZ DOLDU" ve cihaza özel Level Up Club puan QR'ı. Süre eklenirse TV yeniden PlayStation'a döner.
+- **Hesap alınınca:** Birkaç dakika "Teşekkürler, puanını almayı unutma" ve puan QR'ı, sonra bekleme ekranı.
+- **Bekleme ekranı:** İstasyon adı, bilgi satırları (çağrı butonu, kulüp, Ayın Yıldızları), web sitesi, misafir Wi-Fi QR'ı (şifresiz bağlanma) ve Level Up Club QR'ı.
+
+### TV ayarları (her TV'de bir kez)
+
+1. Ayarlar > Genel > Harici Cihaz Yöneticisi > **Uzman Ayarları**: **IP Kumandası** ve **Mobil ile Güç Açma** açık.
+2. Ayarlar > Genel > Ağ > Ağ Durumu'ndan TV'nin **IP adresini** not edin. Modemden bu TV'ye **sabit IP** verin (DHCP rezervasyonu); IP değişirse PlayCafe TV'ye ulaşamaz.
+3. TV kablolu bağlıysa aynı ekrandan MAC adresini de not edin (kablosuzda PlayCafe kendisi öğrenir).
+
+### PlayCafe ayarları
+
+1. Ayarlar > **TV ekranı (Samsung)**: misafir Wi-Fi şifresini girin, web sitesini ve bilgi satırlarını düzenleyin, Kaydet. Kulüp gizli anahtarı ilk kayıtta üretilir; bu anahtar Level Up Club sitesine girilir (`tv-uygulamasi/KULUP-LINKI.md`).
+2. Ayarlar > İstasyonlar: PlayStation satırında **Priz / TV** = "Samsung TV (IP kumandası)", **IP** = TV'nin IP'si, **HDMI** = PlayStation'ın takılı olduğu giriş. Kaydet.
+3. Aynı satırda **Kapat**'a basın: TV'de "AlpStation PlayCafe bağlanmak istiyor" sorusu çıkar, kumandayla **İzin ver**. Bir kez yapılır. **Aç** düğmesi TV'yi HDMI girişine geri alır.
+4. **TV** linki ekranın tarayıcıdaki önizlemesidir.
+
+### Uygulamayı TV'ye kurma (her TV'de bir kez)
+
+Uygulama Samsung mağazasında değildir; geliştirici moduyla kurulur. Kaynak: depodaki `tv-uygulamasi` klasörü.
+
+1. Bilgisayara **Tizen Studio** kurun (developer.tizen.org). Package Manager > Extension SDK'dan **Samsung TV Extensions** ve **Samsung Certificate Extension**'ı kurun.
+2. TV'de **Uygulamalar** ekranını açın, kumandayla **1 2 3 4 5** tuşlayın. Developer mode = **On**, Host PC IP = Tizen Studio'nun kurulu olduğu bilgisayarın IP'si. TV'yi kapatıp açın.
+3. Tizen Studio > Tools > **Device Manager** > Remote Device Manager > **+** ile TV'nin IP'sini ekleyin, bağlanın.
+4. Tools > **Certificate Manager** > **+** > **Samsung** > TV > yeni sertifika profili. Samsung hesabıyla giriş yapın; bağlı TV'nin DUID'i otomatik eklenir. (Sonra başka TV ekleyince sertifikaya o TV'nin DUID'ini de ekleyin.)
+5. File > Import > Tizen > **Tizen Project** ile `tv-uygulamasi` klasörünü açın (ya da yeni bir "Basic Project" TV web projesi açıp bu klasördeki dosyaları içine kopyalayın). Projeye sağ tıklayıp **Run As > Tizen Web Application**.
+6. Uygulama TV'de açılır. Kasa adresini (ör. `192.168.1.10:8080`) ve bu TV'nin istasyon adını PlayCafe'deki gibi yazın (ör. `PlayStation 01`), **Kaydet ve başlat**.
+7. Kurulum ekranına sonra kumandadaki **kırmızı (A)** tuşuyla dönülür.
+
+Uygulama ekranı kasadaki PlayCafe'den yükler; tasarım ve yazılar PlayCafe güncellenince TV'ye yeniden kurmadan değişir.
+
 ## 6. Ödeal POS
 
 **Şu anki durum (Manuel mod):** Hesap alındığında tutar ekranda büyük gösterilir. Kasiyer tutarı Ödeal cihazından çeker, onay fişi çıkınca **Ödeme alındı** düğmesine basar. İsterse fiş numarasını da yazar. Bekleyen ödemeler üstte mavi şeritte durur, unutulmaz.

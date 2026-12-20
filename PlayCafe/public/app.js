@@ -1,5 +1,5 @@
 // Ekran (public) sürümü; sunucunun bildirdiği sürümle karşılaştırılır.
-const APP_VER = '2026.12.20-1';
+const APP_VER = '2026.12.20-2';
 'use strict';
 
 // ---------- Yardımcılar ----------
@@ -3659,8 +3659,9 @@ function renderSettings() {
   // VR bölümü kendi verisini yükler (ayarlar çizildikten hemen sonra).
   setTimeout(() => { renderVrSettings(); loadVr(); });
   const s = cfg.settings;
+  if (!s.Tv) s.Tv = {};
   const typeOpts = (sel) => s.StationTypes.map((t) => `<option value="${esc(t.Key)}" ${t.Key === sel ? 'selected' : ''}>${esc(t.Name)}</option>`).join('');
-  const plugOpts = (sel) => [['none', 'Yok'], ['shelly', 'Shelly (Gen1)'], ['shelly2', 'Shelly Plus/Gen2+'], ['tasmota', 'Tasmota'], ['url', 'Özel URL (CEC, Home Assistant…)']]
+  const plugOpts = (sel) => [['none', 'Yok'], ['shelly', 'Shelly (Gen1)'], ['shelly2', 'Shelly Plus/Gen2+'], ['tasmota', 'Tasmota'], ['url', 'Özel URL (CEC, Home Assistant…)'], ['samsung', 'Samsung TV (IP kumandası)']]
     .map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
 
   $('#view').innerHTML = `
@@ -3735,16 +3736,21 @@ function renderSettings() {
     <div class="section"><h2>İstasyonlar</h2>
       <p class="muted"><b>iCafe PC adı</b> girilen istasyonlarda (bilgisayar, simülatör) oturum başlatınca iCafe ekranı açılır, süre bitince kilitlenir, hesap alınınca iCafe oturumu kapanır.
       <b>Uyarı ekranı</b> linkini PlayStation yanındaki tablet/telefonda açın: kalan süre, son dakikalar ve "Süre doldu" uyarısı orada görünür.
-      İsterseniz TV'yi akıllı prize (Shelly/Tasmota) bağlayıp süre bitince kapattırabilirsiniz.</p>
-      <div class="table-wrap"><table><thead><tr><th>Ad</th><th>Bölüm</th><th>iCafe PC adı</th><th>Priz</th><th>Priz IP</th><th>Açma URL</th><th>Kapatma URL</th><th>Uyarı ekranı</th><th></th></tr></thead>
+      İsterseniz TV'yi akıllı prize (Shelly/Tasmota) bağlayıp süre bitince kapattırabilirsiniz.
+      <b>Samsung TV (IP kumandası)</b> seçilirse TV prizden kesilmez: oturum açılınca TV açılır ve PlayStation girişine geçer, süre dolunca ya da hesap alınınca TV'de AlpStation ekranı (puan QR'ı, sonra bekleme ekranı) açılır.
+      IP sütununa TV'nin IP adresini yazın. <b>Kapat</b> düğmesi AlpStation ekranını açar; ilk seferde TV'de çıkan "İzin ver" sorusunu kumandayla onaylayın.</p>
+      <div class="table-wrap"><table><thead><tr><th>Ad</th><th>Bölüm</th><th>iCafe PC adı</th><th>Priz / TV</th><th>IP</th><th>Açma URL / HDMI</th><th>Kapatma URL / TV MAC</th><th>Ekran</th><th></th></tr></thead>
       <tbody>${cfg.stations.map((st, i) => `<tr>
         <td>${input(`s_${i}_name`, st.Name)}</td>
         <td><select id="s_${i}_type">${typeOpts(st.Type)}</select></td>
         <td>${input(`s_${i}_pc`, st.IcafePcName, 'text', `list="icafePcList" placeholder="${st.Type === 'sim' ? 'iCafe\'deki PC adı' : 'iCafe PC değilse boş'}"`)}</td>
         <td><select id="s_${i}_plug">${plugOpts(st.Plug.Type)}</select></td>
         <td>${input(`s_${i}_host`, st.Plug.Host, 'text', 'placeholder="192.168.1.50"')}</td>
-        <td>${input(`s_${i}_on`, st.Plug.OnUrl)}</td><td>${input(`s_${i}_off`, st.Plug.OffUrl)}</td>
-        <td>${st.Id ? `<a href="/ekran.html?ad=${encodeURIComponent(st.Name)}" target="_blank" style="color:var(--accent)">Aç</a>` : ''}</td>
+        ${st.Plug.Type === 'samsung'
+          ? `<td><select id="s_${i}_hdmi">${[['', 'Değiştirme'], ['HDMI1', 'HDMI 1'], ['HDMI2', 'HDMI 2'], ['HDMI3', 'HDMI 3'], ['HDMI4', 'HDMI 4']].map(([v, l]) => `<option value="${v}" ${v === (st.Plug.Hdmi || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+             <td>${input(`s_${i}_mac`, st.Plug.Mac, 'text', 'placeholder="Kablosuzsa otomatik"')}</td>`
+          : `<td>${input(`s_${i}_on`, st.Plug.OnUrl)}</td><td>${input(`s_${i}_off`, st.Plug.OffUrl)}</td>`}
+        <td style="white-space:nowrap">${st.Id ? `<a href="/ekran.html?ad=${encodeURIComponent(st.Name)}" target="_blank" style="color:var(--accent)">Uyarı</a> · <a href="/tv.html?ad=${encodeURIComponent(st.Name)}" target="_blank" style="color:var(--accent)">TV</a>` : ''}</td>
         <td style="white-space:nowrap"><button data-plug="${st.Id}:True">Aç</button> <button data-plug="${st.Id}:False">Kapat</button> <button class="danger" data-st-del="${i}">Sil</button></td>
       </tr>`).join('')}</tbody></table></div>
       <datalist id="icafePcList">${icafePcs.map((p) => `<option value="${esc(p.name)}">${esc(p.area || '')}</option>`).join('')}</datalist>
@@ -3752,6 +3758,21 @@ function renderSettings() {
 
     <div class="section"><h2>Ürünler</h2><p class="muted">Ürün ekleme, fiyat ve stok artık tek yerde: <b>Ürünler ve stok</b> sekmesi.</p></div>
 
+
+    <div class="section"><h2>TV ekranı (Samsung)</h2>
+      <p class="muted">İstasyonlar tablosunda "Samsung TV" seçilen TV'lerde gösterilir. Bekleme ekranında istasyon adı, bilgi satırları, web sitesi, misafir Wi-Fi QR'ı ve Level Up Club QR'ı yer alır.
+      Süre dolunca ve hesap alındıktan sonra cihaza özel puan QR'ı çıkar. Puan QR'ının linki aşağıdaki gizli anahtarla imzalanır; aynı anahtar kulüp sitesine de girilir.</p>
+      <div class="form-grid">
+        ${field('Misafir Wi-Fi adı', input('tv_ssid', s.Tv.WifiSsid))}
+        ${field('Wi-Fi şifresi', input('tv_wpass', s.Tv.WifiPassword, 'text', 'autocomplete="off" placeholder="Boşsa Wi-Fi QR gösterilmez"'))}
+        ${field('Güvenlik', `<select id="tv_wsec"><option value="WPA" ${s.Tv.WifiSecurity !== 'nopass' ? 'selected' : ''}>WPA/WPA2</option><option value="nopass" ${s.Tv.WifiSecurity === 'nopass' ? 'selected' : ''}>Şifresiz</option></select>`)}
+        ${field('Web sitesi', input('tv_site', s.Tv.Website))}
+        ${field('Level Up Club adresi', input('tv_club', s.Tv.ClubUrl, 'text', 'placeholder="https://alpstation.tr/club"'))}
+        ${field('Puan QR\'ı süresi (hesaptan sonra, dk)', input('tv_after', s.Tv.AfterMinutes, 'number', 'min="1" max="30"'))}
+        ${field('Kulüp gizli anahtarı', input('tv_secret', s.Tv.ClubSecret, 'text', 'autocomplete="off" class="mono" placeholder="Boşsa kaydedince üretilir"'))}
+      </div>
+      <div class="field"><span>Bekleme ekranı bilgi satırları (her satır ayrı madde)</span><textarea id="tv_info" rows="4">${esc(s.Tv.InfoText || '')}</textarea></div>
+      <div class="footer"><button class="primary" data-save="settings">Kaydet</button></div></div>
 
     <div class="section"><h2>iCafeCloud bağlantısı</h2>
       <p class="muted">iCafeCloud yönetim paneli > Ayarlar > API ayarları bölümünden API anahtarı oluşturun. Kafe ID panel adresinde ve API sayfasında yazar.</p>
@@ -3795,6 +3816,11 @@ function collectSettings() {
   s.WarnMinutes = num('g_warn'); s.PriceRounding = num('g_price'); s.Port = num('g_port') || 8080;
   s.DayStartHour = Number($('#g_daystart').value);
   s.StepTolerance = num('g_tol');
+  s.Tv = {
+    WifiSsid: val('tv_ssid').trim(), WifiPassword: val('tv_wpass'), WifiSecurity: val('tv_wsec'),
+    Website: val('tv_site').trim(), ClubUrl: val('tv_club').trim(), AfterMinutes: num('tv_after') || 3,
+    ClubSecret: val('tv_secret').trim(), InfoText: $('#tv_info').value,
+  };
   s.StationTypes.forEach((t, ti) => {
     t.Name = val(`t_${ti}_name`);
     t.Category = val(`t_${ti}_cat`).trim() || t.Name;
@@ -3823,7 +3849,9 @@ function collectSettings() {
 function collectStations() {
   return cfg.stations.map((st, i) => ({
     Id: st.Id, Name: val(`s_${i}_name`), Type: val(`s_${i}_type`), IcafePcName: val(`s_${i}_pc`).trim(),
-    Plug: { Type: val(`s_${i}_plug`), Host: val(`s_${i}_host`).trim(), OnUrl: val(`s_${i}_on`).trim(), OffUrl: val(`s_${i}_off`).trim() },
+    Plug: $(`#s_${i}_hdmi`)
+      ? { Type: val(`s_${i}_plug`), Host: val(`s_${i}_host`).trim(), OnUrl: st.Plug.OnUrl || '', OffUrl: st.Plug.OffUrl || '', Hdmi: val(`s_${i}_hdmi`), Mac: val(`s_${i}_mac`).trim() }
+      : { Type: val(`s_${i}_plug`), Host: val(`s_${i}_host`).trim(), OnUrl: val(`s_${i}_on`).trim(), OffUrl: val(`s_${i}_off`).trim(), Hdmi: st.Plug.Hdmi || '', Mac: st.Plug.Mac || '' },
   }));
 }
 
@@ -3856,6 +3884,13 @@ async function keepFormAndReload() {
   try { cfg.logo = (await api('settings')).logo; } catch (e) { /* bir sonraki açılışta düzelir */ }
   if (view === 'settings') renderSettings();
 }
+
+// Priz türü Samsung TV'ye geçince/çıkınca satırın alanları değişir.
+$('#view').addEventListener('change', (e) => {
+  if (view !== 'settings' || !cfg || !/^s_\d+_plug$/.test(e.target.id)) return;
+  collectSettings(); cfg.stations = collectStations();
+  renderSettings();
+});
 
 // Tarife fiyat türü (Saatlik / Kademeli) değişince satırı yeniden çiz.
 $('#view').addEventListener('change', (e) => {
